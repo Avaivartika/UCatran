@@ -60,30 +60,32 @@ async function go(v){const request=++courseRequest;view=v;currentCourse=null;not
 function render(){applyMoodleButton.hidden=true;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===view));$('#title').textContent=names[view];page.replaceChildren();({home,chat,courses,deadlines,library,todos,services,settings}[view])();showMoodleStatus()}
 for(const [v,title] of Object.entries(names)){const b=btn('',()=>go(v));b.dataset.view=v;b.append(el('span','',icons[v]),el('span','label',title));$('#nav').append(b)}
 $('#refresh').onclick=async()=>{const b=$('#refresh');b.disabled=true;try{await refresh()}catch(e){notice(e.message)}finally{b.disabled=false}};
-const homeVerses=[
- '今天这关，\n我偏要闯过去。',
- '把难题摆上桌，\n一题一题拿下。',
- '翻到空白页，\n这回合我来写。',
- '风大就迎风走，\n步子照样踩实。',
- '从最难那一行开始，\n今晚赢这一场。',
- '先把这一页写完，\n剩下的接着打。'
-];
-const verseInterval=5*60*1000;
 function updateHomeVerse(){
  const verse=$('#home-verse');
- if(verse)verse.textContent=homeVerses[Math.floor(Date.now()/verseInterval)%homeVerses.length];
+ if(!verse)return;
+ const lyric=homeLyricAt(Date.now());
+ verse.lang=lyric.language;
+ verse.textContent=lyric.line;
+ const source=$('#home-verse-source');
+ source.lang=lyric.language;
+ source.textContent=lyric.title+' · '+lyric.writer+' ↗';
+ source.title=lyric.collection;
+ source.dataset.url=lyric.url;
 }
 let verseTimer;
 function scheduleHomeVerse(){
  clearTimeout(verseTimer);
  updateHomeVerse();
- verseTimer=setTimeout(scheduleHomeVerse,verseInterval-Date.now()%verseInterval);
+ verseTimer=setTimeout(scheduleHomeVerse,HOME_LYRIC_INTERVAL-Date.now()%HOME_LYRIC_INTERVAL);
 }
 scheduleHomeVerse();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)scheduleHomeVerse()});
 function home(){
  const hero=el('section','hero'),copy=el('div','hero-copy');
- const verse=el('h2','','');verse.id='home-verse';copy.append(verse);
+ const verse=el('h2');verse.id='home-verse';
+ const attribution=btn('',()=>api('openLink',{url:attribution.dataset.url}),'home-verse-source');
+ attribution.id='home-verse-source';
+ copy.append(verse,attribution);
  const r=el('div','row');r.append(btn('制定学习计划',()=>{go('chat').then(()=>{$('#prompt').value='根据我的课程、截止日期和待办，帮我规划未来一周的学习。'})},'primary'),btn('连接 UCL Moodle',login));copy.append(r);
  hero.append(copy);page.append(hero);applyHomePhoto(hero);updateHomeVerse();
  const stats=el('div','grid');for(const [label,num,sub] of [['我的课程',state.cache.courses?.data.length??'—','YOUR COURSES'],['未来截止事项',state.cache.deadlines?.data.filter(t=>isUpcomingDeadline(t)).length??'—','UPCOMING'],['学习待办',state.todos.filter(x=>!x.done).length,'TO DO']]){const n=el('div','stats');n.append(el('span','muted',label),el('strong','',typeof num==='number'?String(num).padStart(2,'0'):num),el('small','',sub));stats.append(n)}page.append(stats);

@@ -49,3 +49,9 @@ Chromium fallback and reports an actionable missing-browser message. Python is
 provided by Astral python-build-standalone; its licenses are retained in the
 runtime. The UCatran app icon is original vector artwork; character pet artwork
 continues to have its separate third-party ownership notices above.
+
+## Homepage lyrics
+
+The excerpts and their source links are recorded in renderer/home-lyrics.js.
+The selection draws on historical song texts and traditional lyrics. It uses
+the original-language words, with punctuation and spacing adjusted for display.

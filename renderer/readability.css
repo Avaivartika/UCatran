@@ -13,3 +13,30 @@ h1,h2,h3,h4{font-weight:600!important}h1{font-size:28px}.brand{font-weight:600}.
 [data-theme] .hero h2,[data-theme] .hero small,[data-theme] .course-detail-hero h2,[data-theme] .course-detail-hero small,[data-theme] .course-detail-hero p{color:#fff!important}.hero .row button{font-weight:600}.course-cover-code{font-weight:600}
 .task-note .task-description,.task-note .task-work-status{color:var(--ink)!important}.task-note .task-explain{color:#fff!important}.task-note .task-error,.task-coverage .task-error{color:#962a38!important}
 .markdown pre,.markdown code{font-family:Consolas,'Cascadia Code',monospace!important}
+
+.hero #home-verse{
+ margin:0 0 6px;
+ max-width:24em;
+ letter-spacing:normal;
+ line-height:1.38;
+ overflow-wrap:anywhere;
+ text-wrap:balance;
+}
+.hero #home-verse:lang(ko){font-family:'Malgun Gothic','Noto Sans KR',system-ui,sans-serif!important}
+.hero .home-verse-source{
+ display:block;
+ width:fit-content;
+ max-width:100%;
+ padding:5px 0;
+ margin:0 0 20px;
+ border:0;
+ background:transparent;
+ color:#fff!important;
+ font-size:13px;
+ text-align:left;
+ overflow-wrap:anywhere;
+ text-shadow:0 1px 5px #152010;
+ text-decoration:underline;
+ text-underline-offset:3px;
+}
+.hero .home-verse-source:focus-visible{outline:2px solid #fff;outline-offset:3px}
