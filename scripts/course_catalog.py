@@ -4,6 +4,7 @@ import hashlib
 import re
 import time
 import json
+import uuid
 from pathlib import Path
 from urllib.parse import urljoin, urlparse, urlunparse, parse_qsl, urlencode
 from bs4 import BeautifulSoup, NavigableString, Comment
@@ -49,6 +50,14 @@ def course_image_url(course, base):
     return public_url(course.get('courseimage'), base) if course.get('courseimage') else ''
 
 
+def image_bytes(path):
+    raw = path.read_bytes()
+    mime = 'image/png' if raw.startswith(b'\x89PNG\r\n\x1a\n') else 'image/jpeg' if raw.startswith(b'\xff\xd8\xff') else 'image/gif' if raw.startswith((b'GIF87a', b'GIF89a')) else 'image/webp' if raw.startswith(b'RIFF') and raw[8:12] == b'WEBP' else ''
+    if not mime:
+        raise ValueError('课程图片格式不受支持')
+    return mime, raw
+
+
 def image_data(moodle, url):
     """Cache authenticated raster images outside the document library."""
     url = public_url(url, moodle.settings.base_url)
@@ -58,15 +67,27 @@ def image_data(moodle, url):
     folder = moodle.settings.home / 'course-images'
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / (hashlib.sha256(url.encode()).hexdigest() + '.image')
-    if target.exists() and time.time() - target.stat().st_mtime > 86400:
-        target.unlink()
-    if not target.exists(): moodle.download(url, target, max_bytes=5 * 1024 * 1024)
-    raw = target.read_bytes()
-    mime = 'image/png' if raw.startswith(b'\x89PNG\r\n\x1a\n') else 'image/jpeg' if raw.startswith(b'\xff\xd8\xff') else 'image/gif' if raw.startswith((b'GIF87a', b'GIF89a')) else 'image/webp' if raw.startswith(b'RIFF') and raw[8:12] == b'WEBP' else ''
-    if not mime:
-        target.unlink(missing_ok=True)
-        raise ValueError('课程图片格式不受支持')
-    return {'data': 'data:' + mime + ';base64,' + base64.b64encode(raw).decode()}
+    cached = None
+    age = 86400
+    try:
+        cached = image_bytes(target)
+        age = max(0, time.time() - target.stat().st_mtime)
+    except (OSError, ValueError):
+        pass
+    if cached is None or age >= 86400:
+        temp = folder / (uuid.uuid4().hex + '.partial')
+        try:
+            moodle.download(url, temp, max_bytes=5 * 1024 * 1024)
+            updated = image_bytes(temp)
+            temp.replace(target)
+            cached, age = updated, 0
+        except Exception:
+            if cached is None:
+                raise
+        finally:
+            temp.unlink(missing_ok=True)
+    mime, raw = cached
+    return {'data': 'data:' + mime + ';base64,' + base64.b64encode(raw).decode(), 'ttl': max(60, 86400 - age)}
 
 
 def safe_component(value, maximum=64):

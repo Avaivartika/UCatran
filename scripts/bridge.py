@@ -1,18 +1,26 @@
 """Line-delimited JSON bridge around the vendored Moodle connector, read-only."""
-import json, sys, os, re, shutil
+import json, sys, os, re, shutil, time
 from pathlib import Path
 from urllib.parse import urlparse
 from moodle_mcp.config import load_settings
-from moodle_mcp.moodle import Moodle, MoodleError, LoginRequired
+from moodle_mcp.moodle import Moodle, MoodleError, LoginRequired, MoodleTransportError
 from moodle_mcp.auth import browser_login
 from bs4 import BeautifulSoup
 from course_catalog import rich_content, course_image_url, public_url, image_data, download_resource, organize_downloads
-from task_board import scan_tasks, task_details, task_context, export_task
+from task_board import scan_tasks, task_details, task_context, export_task, atomic_json
 s = load_settings()
 s.home.mkdir(parents=True, exist_ok=True, mode=0o700)
 if os.name != 'nt': os.chmod(s.home, 0o700)
 
 def clean(x): return BeautifulSoup(x or '', 'html.parser').get_text(' ', strip=True)
+
+def course_snapshot(course, rich):
+    if not course.isdecimal() or len(course)>12:
+        return None, None
+    file=s.home/'course-pages'/(course+('-rich' if rich else '')+'.json')
+    try: return file, json.loads(file.read_text(encoding='utf8'))
+    except (OSError, ValueError): return file, None
+
 def run(method, args):
     if method in ('search_library','index_library'):
         from library_index import search_library
@@ -37,8 +45,14 @@ def run(method, args):
         elif p.suffix.lower() in ('.txt','.md','.csv'): text = p.read_text(encoding='utf-8-sig', errors='replace')
         else: raise ValueError('目前支持 PDF、TXT、Markdown 和 CSV 文本读取')
         return {'file':p.name,'text':text[:60000],'limited':len(text)>60000,'page':args.get('page'),'note':'未指定页码时 PDF 最多读取前 60 页；可按检索结果指定页码；扫描件未提供 OCR'}
-    mo = Moodle(s)
+    course_file, course_cache=None,None
+    if method == 'browse':
+        course_file,course_cache=course_snapshot(str(args['course']),args.get('rich'))
+        if course_cache and time.time()-course_cache['cachedAt']<300:
+            return course_cache
+    mo = None
     try:
+        mo = Moodle(s)
         if method == 'status':
             info = mo.site_info()
             return {'connected': True, 'name':info.get('fullname'), 'site':s.base_url}
@@ -63,14 +77,23 @@ def run(method, args):
                 section={'id':sec.get('id'),'number':sec.get('section',len(sections)),'name':sec.get('name'),'summary':clean(sec.get('summary'))[:6000],'items':items}
                 if args.get('rich'): section['content']=rich_content(sec.get('summary'),s.base_url)
                 if sec.get('uservisible') is not False: sections.append(section)
-            return {'id':c['id'],'course':c['fullname'],'shortname':c['shortname'],'url':f"{s.base_url}/course/view.php?id={c['id']}",'image':course_image_url(c,s.base_url),'sections':sections}
+            data={'id':c['id'],'course':c['fullname'],'shortname':c['shortname'],'url':f"{s.base_url}/course/view.php?id={c['id']}",'image':course_image_url(c,s.base_url),'sections':sections,'cachedAt':time.time()}
+            if course_file:
+                try: atomic_json(course_file,data)
+                except OSError: pass
+            return data
         if method == 'download':
             url=args['url']; u=urlparse(url); origin=urlparse(s.base_url)
             if u.scheme!='https' or u.netloc!=origin.netloc or not (u.path.startswith('/webservice/pluginfile.php/') or u.path.startswith('/pluginfile.php/')): raise ValueError('只允许下载当前 Moodle 的课程文件')
             if not args.get('courseId') or not args.get('moduleId'): raise ValueError('请从所属课程中下载资料')
             return download_resource(mo,args)
         raise ValueError('不支持的连接器工具')
-    finally: mo._client.close()
+    except (MoodleTransportError,LoginRequired) as error:
+        if course_cache:
+            return {**course_cache,'stale':True,'warning':str(error) if isinstance(error,MoodleTransportError) else 'Moodle 登录已失效，请在设置中重新登录。'}
+        raise
+    finally:
+        if mo: mo._client.close()
 
 def progress(**value):
     print(json.dumps({'id':req['id'],'progress':value},ensure_ascii=False),flush=True)
@@ -78,8 +101,10 @@ def progress(**value):
 for line in sys.stdin:
     try:
         req=json.loads(line)
+        s.proxy=req.get('proxy')
         try: result={'id':req['id'],'result':run(req['method'],req.get('args',{}))}
-        except LoginRequired: result={'id':req['id'],'error':'请先连接 UCL Moodle，或重新登录刷新会话。'}
+        except LoginRequired: result={'id':req['id'],'code':'LOGIN_REQUIRED','error':'Moodle 登录已失效，请在设置中重新登录。'}
+        except MoodleTransportError as e: result={'id':req['id'],'code':'MOODLE_RATE_LIMIT' if e.retry_after is not None else 'MOODLE_NETWORK','retryAfter':round(e.retry_after*1000) if e.retry_after is not None else None,'error':str(e)}
         except (ValueError,MoodleError) as e: result={'id':req['id'],'error':str(e)}
         except Exception: result={'id':req['id'],'error':'连接器执行失败。请检查网络、学校移动服务权限或浏览器是否可用。'}
         print(json.dumps(result,ensure_ascii=False),flush=True)

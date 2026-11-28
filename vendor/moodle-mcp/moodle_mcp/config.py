@@ -28,6 +28,7 @@ class Settings:
     # The installed Google Chrome is used for the sign-in window; "" = bundled Chromium.
     browser_channel: str = "chrome"
     home: Path = HOME_DIR
+    proxy: str | None = None
 
     @property
     def token_path(self) -> Path:

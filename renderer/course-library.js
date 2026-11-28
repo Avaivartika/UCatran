@@ -9,8 +9,17 @@ function courseCover(container,url,alt){
  const img=el('img','course-cover-image');img.alt=alt||'';img.decoding='async';container.append(img);
  const done=data=>{if(container.isConnected){img.src=data;img.onload=()=>container.classList.add('has-course-image');img.onerror=()=>img.remove()}};
  if(url.startsWith('assets/')){done(url);return}
- if(!coverRequests.has(url)){if(coverRequests.size>100)coverRequests.clear();coverRequests.set(url,api('courseImage',{url}).then(r=>r.data).catch(()=>null))}
- coverRequests.get(url).then(data=>{if(data)done(data);else{img.remove();coverRequests.delete(url)}});
+ let entry=coverRequests.get(url);
+ if(!entry||entry.until<=Date.now()){
+  if(coverRequests.size>=100)coverRequests.delete(coverRequests.keys().next().value);
+  entry={until:Infinity};
+  entry.promise=api('courseImage',{url}).then(result=>{entry.until=Date.now()+(result.ttl||60)*1000;return result.data}).catch(()=>{
+   entry.until=Date.now()+30_000;
+   return null;
+  });
+  coverRequests.set(url,entry);
+ }
+ entry.promise.then(data=>{if(data)done(data);else img.remove()});
 }
 function courseRichContent(nodes,fallback=''){
  const root=el('div','course-rich');
@@ -56,7 +65,7 @@ function courses(){
 async function browse(c){
  const request=++courseRequest;notice('正在读取课程章节和资料…');
  const data=await api('browse',{course:String(c.id)});if(view!=='courses'||request!==courseRequest)return;
- notice();currentCourse=data;page.replaceChildren();
+ notice(data.stale?'正在显示缓存课程。'+data.warning:'');currentCourse=data;page.replaceChildren();
  const back=btn('← 返回课程',()=>{++courseRequest;currentCourse=null;render()},'ghost');const links=el('div','row');links.append(back,btn('在 Moodle 打开 ↗',()=>api('openLink',{url:data.url||c.url}),'ghost'));page.append(links);
  const hero=el('section','course-detail-hero'),copy=el('div','course-detail-copy');copy.append(el('small','',data.shortname||c.shortname),el('h2','',data.course));hero.append(copy);page.append(hero);courseCover(hero,data.image||c.image,data.course+'课程封面');
  const sections=data.sections||[],allFiles=sections.reduce((n,s)=>n+s.items.reduce((m,i)=>m+(i.files||[]).length,0),0);copy.append(el('p','',`${sections.length} 个章节 · ${allFiles} 份可下载资料`));

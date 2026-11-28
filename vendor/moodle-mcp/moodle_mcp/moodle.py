@@ -7,6 +7,11 @@ PHP's bracket notation (`courseids[0]=5`), which `_flatten` handles.
 """
 from __future__ import annotations
 
+import os
+import tempfile
+import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -29,9 +34,40 @@ class LoginRequired(RuntimeError):
 class MoodleError(RuntimeError):
     """A web-service call returned a Moodle exception that isn't an auth problem."""
 
+class MoodleTransportError(MoodleError):
+    def __init__(self, message, *, retry=False, retry_after=None):
+        super().__init__(message)
+        self.retry = retry
+        self.retry_after = retry_after
 
-# Moodle error codes that mean "your token is no good any more".
-_AUTH_ERRORS = {"invalidtoken", "invalidlogin", "accessexception", "sitemaintenance"}
+
+_AUTH_ERRORS = {"invalidtoken", "invalidlogin"}
+_RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
+
+
+def response_status(response):
+    status = response.status_code
+    if 200 <= status < 300:
+        return
+    if status == 401 or response.is_redirect:
+        raise LoginRequired()
+    if status == 407:
+        raise MoodleTransportError('代理需要认证，请检查系统代理设置。')
+    retry_after = response.headers.get('Retry-After')
+    delay = None
+    if retry_after:
+        try:
+            delay = max(0, int(retry_after))
+        except ValueError:
+            try:
+                delay = max(0, (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds())
+            except (TypeError, ValueError, OverflowError):
+                pass
+    if status == 429:
+        raise MoodleTransportError('Moodle 请求过于频繁，稍后自动重试。', retry=True, retry_after=delay if delay is not None else 30)
+    if status in _RETRYABLE_STATUS:
+        raise MoodleTransportError(f'Moodle 暂时无法响应（HTTP {status}）。', retry=True, retry_after=delay)
+    raise MoodleError(f'Moodle 拒绝或未能处理请求（HTTP {status}）。')
 
 
 def _flatten(data: Any, prefix: str = "") -> dict[str, str]:
@@ -57,8 +93,27 @@ class Moodle:
     def __init__(self, settings: Settings, token: str | None = None):
         self.settings = settings
         self._token = token if token is not None else self._load_token()
-        self._client = httpx.Client(timeout=60.0, follow_redirects=False,
-                                     headers={"User-Agent": "moodle-mcp/0.1"})
+        if settings.proxy == 'UNSUPPORTED':
+            raise MoodleTransportError('当前系统代理类型无法用于 Moodle 连接。')
+        self._client = httpx.Client(
+            timeout=httpx.Timeout(25, connect=6),
+            proxy=None if settings.proxy in (None, 'DIRECT') else settings.proxy,
+            trust_env=settings.proxy is None,
+            follow_redirects=False, headers={"User-Agent": "moodle-mcp/0.1"},
+        )
+        self._site = None
+
+    def _network_error(self, error):
+        detail = str(error).lower()
+        if 'certificate' in detail or 'ssl' in detail:
+            return MoodleTransportError('Moodle TLS 证书验证失败，请检查系统时间、证书与代理。')
+        if isinstance(error, httpx.ProxyError) or (isinstance(error, httpx.ConnectError) and self.settings.proxy not in (None, 'DIRECT')):
+            return MoodleTransportError('Moodle 代理连接失败，请检查系统代理是否正在运行。')
+        if isinstance(error, httpx.TimeoutException):
+            return MoodleTransportError('Moodle 网络请求超时。', retry=True)
+        if 'getaddrinfo' in detail or 'name resolution' in detail:
+            return MoodleTransportError('无法解析 Moodle 地址，请检查 DNS。', retry=True)
+        return MoodleTransportError('与 Moodle 的连接中断，请检查网络。', retry=isinstance(error, (httpx.NetworkError, httpx.RemoteProtocolError)))
 
     # --- token storage ---
     def _load_token(self) -> str:
@@ -86,20 +141,39 @@ class Moodle:
             "moodlewsrestformat": "json",
         }
         params.update(_flatten(args))
-        resp = self._client.post(self.settings.ws_endpoint, data=params)
-        resp.raise_for_status()
-        payload = resp.json()
+        # Retry transport failures only for the connector's read operations.
+        read_only = '_get_' in wsfunction or wsfunction.startswith('core_webservice_get_')
+        for attempt in range(2):
+            try:
+                try:
+                    resp = self._client.post(self.settings.ws_endpoint, data=params)
+                except httpx.RequestError as error:
+                    raise self._network_error(error) from None
+                response_status(resp)
+                try:
+                    payload = resp.json()
+                except ValueError:
+                    raise MoodleTransportError('Moodle 返回了网页而非数据，请检查学校服务或网络登录页。') from None
+                break
+            except MoodleTransportError as error:
+                if attempt or not read_only or not error.retry or (error.retry_after or 0) > 2:
+                    raise
+                time.sleep(max(.4, error.retry_after or 0))
         if isinstance(payload, dict) and payload.get("exception"):
             code = payload.get("errorcode", "")
-            msg = payload.get("message", "Moodle error")
+            msg = str(payload.get("message", "Moodle error")).replace(self._token, '[redacted]')[:350]
             if code in _AUTH_ERRORS:
-                raise LoginRequired(f"{msg} (Moodle said: {code}).")
+                raise LoginRequired()
+            if code == 'sitemaintenance':
+                raise MoodleTransportError('Moodle 正在维护，稍后自动重试。')
             raise MoodleError(f"{wsfunction}: {msg} ({code})")
         return payload
 
     # --- high-level helpers ---
     def site_info(self) -> dict:
-        return self.call("core_webservice_get_site_info")
+        if self._site is None:
+            self._site = self.call("core_webservice_get_site_info")
+        return self._site
 
     def courses(self) -> list[dict]:
         """The user's enrolled courses (newest access first)."""
@@ -156,23 +230,32 @@ class Moodle:
         parsed, origin = urlparse(url), urlparse(self.settings.base_url)
         if parsed.scheme != 'https' or parsed.netloc != origin.netloc:
             raise MoodleError('File origin differs from Moodle site')
-        temporary = dest.with_name(dest.name + '.partial')
+        if not self._token:
+            raise LoginRequired()
         written = 0
+        temporary = None
         try:
             with self._client.stream("GET", self.file_url(url)) as r:
-                r.raise_for_status()
-                with temporary.open("xb") as fh:
+                response_status(r)
+                with tempfile.NamedTemporaryFile(mode='wb', dir=dest.parent, suffix='.partial', delete=False) as fh:
+                    temporary = Path(fh.name)
                     for chunk in r.iter_bytes():
                         written += len(chunk)
                         if written > max_bytes:
                             raise MoodleError('File exceeds download size limit')
                         fh.write(chunk)
-            if dest.exists():
-                raise MoodleError('Destination already exists')
-            temporary.rename(dest)
+            if os.name == 'nt':
+                temporary.rename(dest)
+            else:
+                os.link(temporary, dest)
             return written
+        except FileExistsError:
+            raise MoodleError('目标文件已存在，请重新打开资料列表。') from None
+        except httpx.RequestError as error:
+            raise self._network_error(error) from None
         finally:
-            temporary.unlink(missing_ok=True)
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def find_course(self, course: str) -> dict:
         """Resolve a course by id, short name or a substring of its full name."""

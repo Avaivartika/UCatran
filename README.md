@@ -137,6 +137,8 @@ Agent 运行时使用 `@earendil-works/pi-agent-core@0.84.4`，模型传输使�
 
 ## Windows 兼容与发布验证
 
+从 0.10.4 起，Windows 安装版可在「设置 → 软件更新」检查和安装正式版。发布 Windows 正式版时，将同一次构建生成的安装程序、对应的 `.exe.blockmap` 和 `latest.yml` 一起上传到该版本的 GitHub Release，再将其设为最新正式版。
+
 0.5.0 提供 Windows 原生标题栏按钮、独立 Python 3.12 x64、UTF-8 中文资料读取、Edge/Chrome 登录选择、连接器进程树清理和 Windows ICO 图标。安装/升级默认保留工作区；卸载也保留用户数据。
 
 `npm test` 检查核心逻辑，`scripts/*-smoke.cjs` 在独立临时工作区检查桌面流程。`connector-smoke.cjs` 会实际启动包内 Python、读取中文路径资料并验证密钥加密后的重启恢复；模型请求使用本地模拟服务。真实 UCL SSO/MFA 与课程数据需要本人账号，演示测试不代表已通过校方登录验收。

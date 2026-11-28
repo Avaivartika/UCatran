@@ -6,6 +6,7 @@ from urllib.parse import urlparse, parse_qs
 from datetime import datetime, timezone
 from bs4 import BeautifulSoup
 from course_catalog import public_url, rich_content, course_image_url, safe_component
+from moodle_mcp.moodle import LoginRequired, MoodleTransportError
 
 TASK_TYPES = {'assign','coursework','quiz','choice','feedback','questionnaire','survey','workshop','lesson','scorm','attendance','scheduler','hvp','h5pactivity','lti','forum','checklist','data','wiki'}
 ASSESSMENT_WORDS = re.compile(r'assess|assignment|coursework|brief|rubric|criteria|marking|submission|作业|任务|评分|考核', re.I)
@@ -83,7 +84,12 @@ def brief_evidence(moodle, section, module, attachments, assessment_count, cours
 def plain(html): return BeautifulSoup(html or '', 'html.parser').get_text('\n', strip=True)
 def atomic_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix('.tmp'); temp.write_text(json.dumps(data,ensure_ascii=False),encoding='utf8');temp.replace(path)
+    temp = path.with_suffix('.' + uuid.uuid4().hex + '.partial')
+    try:
+        temp.write_text(json.dumps(data,ensure_ascii=False),encoding='utf8')
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
 def inventory_path(m): return m.settings.home/'task-inventory.json'
 def safe_error(error):
     if 'invalidresponse' in str(error): return '接口返回格式校验失败（invalidresponse）'
@@ -93,12 +99,15 @@ def scan_tasks(m, progress=lambda **_:None):
     """Every enrolled course is scanned. Calendar failures never suppress course scanning."""
     courses=m.courses();events=[];global_warnings=[];tasks={};coverage=[];source_warnings={};group_ids=[]
     try: user_id=m.site_info()['userid']
+    except (LoginRequired, MoodleTransportError): raise
     except Exception: user_id=None
     for index,course in enumerate(courses):
         progress(phase='scan',done=index,total=len(courses),message='正在读取课程小组与日历范围')
         try: group_ids.extend(g['id'] for g in m.call('core_group_get_course_user_groups',courseid=course['id']).get('groups',[]))
+        except (LoginRequired, MoodleTransportError): raise
         except Exception: source_warnings.setdefault(str(course['id']),[]).append('小组日历范围未能核实。')
     try: events=m.upcoming(None)
+    except (LoginRequired, MoodleTransportError): raise
     except Exception as error: global_warnings.append('日历读取失败；课程活动扫描仍继续。'+safe_error(error))
     try:
         calendar=m.call('core_calendar_get_calendar_events',events={'courseids':[c['id'] for c in courses],'groupids':list(set(group_ids))},options={'timestart':0,'timeend':0,'userevents':True,'siteevents':True,'ignorehidden':True})
@@ -108,6 +117,7 @@ def scan_tasks(m, progress=lambda **_:None):
             course=course_map.get(str(event.get('courseid')),{})
             events.append({**event,'course':{'id':event.get('courseid'),'fullname':course.get('fullname','Moodle 日历'),'courseimage':course_image_url(course,m.settings.base_url)}})
         if calendar.get('warnings'): global_warnings.append('全量日历接口返回部分读取警告；请核对课程扫描状态。')
+    except (LoginRequired, MoodleTransportError): raise
     except Exception as error: global_warnings.append('全量日历读取失败；已保留行动日历与课程活动来源。'+safe_error(error))
     supplements={}
     for kind,function,key in [('assign','mod_assign_get_assignments','assignments'),('quiz','mod_quiz_get_quizzes_by_courses','quizzes'),('choice','mod_choice_get_choices_by_courses','choices')]:
@@ -116,6 +126,7 @@ def scan_tasks(m, progress=lambda **_:None):
             entries=[dict(a,course=a.get('course',c['id'])) for c in data.get('courses',[]) for a in c.get(key,[])] if kind=='assign' else data.get(key,[])
             supplements[kind]={str(a['id']):a for a in entries}
             for warning in data.get('warnings',[]): global_warnings.append(kind+' 专用接口有未读取的记录；已继续扫描课程活动。')
+        except (LoginRequired, MoodleTransportError): raise
         except Exception:
             entries=[]
             for index,course in enumerate(courses):
@@ -124,6 +135,7 @@ def scan_tasks(m, progress=lambda **_:None):
                     data=m.call(function,courseids=[course['id']])
                     entries.extend([dict(a,course=a.get('course',c['id'])) for c in data.get('courses',[]) for a in c.get(key,[])] if kind=='assign' else data.get(key,[]))
                     if data.get('warnings'): source_warnings.setdefault(str(course['id']),[]).append(kind+' 专用接口返回部分读取警告。')
+                except (LoginRequired, MoodleTransportError): raise
                 except Exception as error: source_warnings.setdefault(str(course['id']),[]).append(kind+' 专用接口无法完整读取；已使用其他来源。'+safe_error(error))
             supplements[kind]={str(a['id']):a for a in entries}
     by_module={};by_instance={}
@@ -138,6 +150,7 @@ def scan_tasks(m, progress=lambda **_:None):
         progress(phase='scan',done=index,total=len(courses),message='正在扫描课程活动')
         try:
             sections=m.course_contents(cid)
+        except (LoginRequired, MoodleTransportError): raise
         except Exception as error:
             coverage.append({'courseId':cid,'course':course['fullname'],'ok':False,'tasks':0,'warnings':[safe_error(error)]});continue
         completions={}
@@ -145,6 +158,7 @@ def scan_tasks(m, progress=lambda **_:None):
             try:
                 if user_id is None: raise ValueError('用户身份未能核实')
                 completions={str(s['cmid']):s for s in m.call('core_completion_get_activities_completion_status',courseid=cid,userid=user_id).get('statuses',[])}
+            except (LoginRequired, MoodleTransportError): raise
             except Exception: warnings.append('完成状态未能完整核实；不据此隐藏任何活动。')
         known_modules={str(x['id']) for s in sections for x in s.get('modules',[])}
         recovered=[]
@@ -154,6 +168,7 @@ def scan_tasks(m, progress=lambda **_:None):
                 cm=m.call('core_course_get_course_module',cmid=int(cmid)).get('cm',{})
                 if cm.get('uservisible') is False or str(cm.get('course'))!=str(cid): continue
                 recovered.append({**cm,'id':int(cmid),'modname':cm.get('modname') or status.get('modname'),'instance':cm.get('instance') or status.get('instance'),'url':m.settings.base_url+'/mod/'+str(cm.get('modname') or status.get('modname'))+'/view.php?id='+cmid})
+            except (LoginRequired, MoodleTransportError): raise
             except Exception: warnings.append('完成状态中有活动未能补充读取（活动 '+cmid+'）。')
         if recovered: sections=list(sections)+[{'id':'completion','name':'完成状态来源补充','modules':recovered}]
         for section in sections:
@@ -211,7 +226,11 @@ def scan_tasks(m, progress=lambda **_:None):
     try:
         old=json.loads(inventory_path(m).read_text(encoding='utf8'))
         for task in old.get('tasks',[]):
-            if (str(task.get('courseId')) in failed or (global_warnings and task['id'].startswith('event:'))) and task['id'] not in tasks: tasks[task['id']]={**task,'stale':True}
+            key=task['id']
+            if (str(task.get('courseId')) in failed or (global_warnings and key.startswith('event:'))) and key not in tasks:
+                tasks[key]={**task,'stale':True}
+            elif global_warnings and '日历' in task.get('sources',[]) and task.get('timestamp') and key in tasks and not tasks[key].get('timestamp'):
+                tasks[key]={**tasks[key], **{field:task[field] for field in ('timestamp','category','dateLabel','schedule') if field in task},'stale':True}
     except (OSError,ValueError): pass
     for task in tasks.values():
         task['name'] = unescape(task['name']).strip()
@@ -224,7 +243,7 @@ def public_task(task): return {k:v for k,v in task.items() if not k.startswith('
 
 def task_details(m, task_id):
     try: inventory=json.loads(inventory_path(m).read_text(encoding='utf8'))
-    except (OSError,ValueError): scan_tasks(m);inventory=json.loads(inventory_path(m).read_text(encoding='utf8'))
+    except (OSError,ValueError): raise ValueError('请先同步 Moodle，再查看任务资料。') from None
     task=next((t for t in inventory['tasks'] if t['id']==task_id),None)
     if not task: raise ValueError('任务不存在，请重新同步课程任务')
     warnings=[]
@@ -276,21 +295,31 @@ def cached_material(m, material, limit=250*1024*1024):
     folder=m.settings.home/'task-materials'/material['id'];folder.mkdir(parents=True,exist_ok=True)
     suffix=Path(material['name']).suffix[:15];version=hashlib.sha256(str((material['modified'],material['size'])).encode()).hexdigest()[:10]
     target=folder/(version+suffix)
-    if not target.exists():
-        # A cancelled connector can leave its own staging file. No other task
-        # downloads run concurrently in this line-oriented worker.
-        target.with_name(target.name+'.partial').unlink(missing_ok=True)
-        m.download(material['url'],target,max_bytes=limit)
-    if material['size'] and target.stat().st_size!=material['size']:
-        target.unlink(missing_ok=True);raise ValueError('文件大小与 Moodle 清单不符，请重新同步后重试')
-    with target.open('rb') as file: header=file.read(1024)
-    if suffix.lower()=='.pdf' and b'%PDF-' not in header:
-        target.unlink(missing_ok=True);raise ValueError('服务未返回有效 PDF，未当作资料文件')
-    if header.lstrip().startswith(b'{'):
-        try: error=json.loads(target.read_text(encoding='utf8'))
-        except (ValueError,UnicodeError): error={}
-        if isinstance(error,dict) and any(k in error for k in ('error','exception','errorcode')):
-            target.unlink(missing_ok=True);raise ValueError('资料下载返回了权限或服务错误')
+    def validate(path):
+        if material['size'] and path.stat().st_size!=material['size']:
+            raise ValueError('文件大小与 Moodle 清单不符，请重新同步后重试')
+        with path.open('rb') as file: header=file.read(1024)
+        if suffix.lower()=='.pdf' and b'%PDF-' not in header:
+            raise ValueError('服务未返回有效 PDF，未当作资料文件')
+        if header.lstrip().startswith(b'{'):
+            try: error=json.loads(path.read_text(encoding='utf8'))
+            except (ValueError,UnicodeError): error={}
+            if isinstance(error,dict) and any(k in error for k in ('error','exception','errorcode')):
+                raise ValueError('资料下载返回了权限或服务错误')
+
+    try:
+        validate(target)
+        if material['modified'] or time.time()-target.stat().st_mtime < 6*3600:
+            return target
+    except (OSError, ValueError):
+        pass
+    refreshed=target.with_name(uuid.uuid4().hex+'.partial')
+    try:
+        m.download(material['url'],refreshed,max_bytes=limit)
+        validate(refreshed)
+        refreshed.replace(target)
+    finally:
+        refreshed.unlink(missing_ok=True)
     return target
 
 def extract_task_file(target):

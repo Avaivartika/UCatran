@@ -1,5 +1,5 @@
 """Incremental local SQLite FTS5 index. No network or arbitrary file access."""
-import sqlite3, hashlib, re
+import sqlite3, re, time
 from pathlib import Path
 
 def extract(path):
@@ -13,6 +13,9 @@ def extract(path):
     else:
         yield 0, path.read_text(encoding='utf-8-sig', errors='replace')
 
+def file_signature(stat):
+    return ':'.join(map(str, (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino)))
+
 def search_library(root, home, query='', rebuild=False, scope=''):
     root, home = Path(root).resolve(), Path(home)
     query = str(query).strip()
@@ -25,29 +28,40 @@ def search_library(root, home, query='', rebuild=False, scope=''):
     db.create_function('parentdir', 1, lambda value: str(Path(value).parent), deterministic=True)
     warnings=[]; seen=set()
     try:
-        db.execute('CREATE TABLE IF NOT EXISTS documents(path TEXT PRIMARY KEY, digest TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS documents(path TEXT PRIMARY KEY, signature TEXT, indexed REAL, warning TEXT)')
+        columns={column[1] for column in db.execute('PRAGMA table_info(documents)')}
+        for name,kind in [('signature','TEXT'),('indexed','REAL'),('warning','TEXT')]:
+            if name not in columns: db.execute(f'ALTER TABLE documents ADD COLUMN {name} {kind}')
         db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts5(path UNINDEXED, page UNINDEXED, part UNINDEXED, body, tokenize='trigram')")
         if rebuild:
             db.execute('DELETE FROM documents'); db.execute('DELETE FROM passages')
+        now=time.time()
+        previous={key:(signature,indexed,warning) for key,signature,indexed,warning in db.execute('SELECT path,signature,indexed,warning FROM documents')}
         for path in root.rglob('*'):
             if not path.is_file() or path.suffix.lower() not in ('.pdf','.txt','.md','.csv'): continue
             resolved=path.resolve()
             if path.is_symlink() or not resolved.is_relative_to(root): continue
             key=str(resolved); seen.add(key)
             try:
-                if path.stat().st_size > 30*1024*1024: raise ValueError('超过 30 MB')
-                fingerprint=hashlib.sha256(path.read_bytes()).hexdigest()
-                old=db.execute('SELECT digest FROM documents WHERE path=?',(key,)).fetchone()
-                if old and old[0]==fingerprint: continue
+                stat=path.stat()
+                if stat.st_size > 30*1024*1024: raise ValueError('超过 30 MB')
+                signature=file_signature(stat)
+                old=previous.get(key)
+                if old and old[0]==signature and old[1] and now-old[1]<86400:
+                    if old[2]: warnings.append({'file':path.name,'error':old[2]})
+                    continue
                 # Extract before replacing the old index; failure removes stale results.
                 chunks=[]
                 for page,text in extract(path):
                     for part,offset in enumerate(range(0,len(text),1600)):
                         chunks.append((key,page,part+1,text[offset:offset+1800]))
+                if file_signature(path.stat())!=signature:
+                    raise ValueError('文件正在更新')
                 db.execute('DELETE FROM passages WHERE path=?',(key,))
                 db.executemany('INSERT INTO passages(path,page,part,body) VALUES(?,?,?,?)',chunks)
-                db.execute('INSERT OR REPLACE INTO documents VALUES(?,?)',(key,fingerprint))
-                if not chunks: warnings.append({'file':path.name,'error':'未提取到文本，扫描 PDF 需要 OCR'})
+                warning='' if chunks else '未提取到文本，扫描 PDF 需要 OCR'
+                db.execute('INSERT OR REPLACE INTO documents(path,signature,indexed,warning) VALUES(?,?,?,?)',(key,signature,now,warning))
+                if warning: warnings.append({'file':path.name,'error':warning})
             except Exception:
                 db.execute('DELETE FROM passages WHERE path=?',(key,));db.execute('DELETE FROM documents WHERE path=?',(key,))
                 warnings.append({'file':path.name,'error':'无法索引：损坏、加密、不支持的内容或超过 30 MB'})
