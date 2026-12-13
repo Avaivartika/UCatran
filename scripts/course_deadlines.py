@@ -252,7 +252,10 @@ def add_text_deadlines(tasks, course, candidates, coverage, base_url, image):
             target['sources'].append(c['source'])
             target['_html'].append('<p>'+escape(c['evidence'])+'</p>')
             continue
-        if any(t['sectionId']==c['sectionId'] and identity(t['name'])==identity(title) and
+        # A welcome page often repeats a named item from a different section's
+        # timetable without the clock. Generic headings cannot identify it.
+        if any((t['sectionId']==c['sectionId'] or (not generic and identity(title))) and
+               identity(t['name'])==identity(title) and
                deadline_day(t)==deadline_day(c) and t.get('pendingWhen')==c.get('pendingWhen') and
                (not c['timestamp'] or t['timestamp']==c['timestamp']) for t in added):
             continue

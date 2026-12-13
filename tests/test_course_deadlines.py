@@ -121,6 +121,19 @@ class CourseDeadlineTests(unittest.TestCase):
         self.assertEqual(tasks[0]['timestamp'], utc(5, 11, 11))
         self.assertEqual(tasks[1]['dueDay'], '2027-09-01')
 
+    def test_welcome_page_and_separate_timetable_prefer_the_precise_named_row(self):
+        self.section['name'] = 'Welcome'
+        self.m.course_contents.return_value.append({
+            'id': 201, 'section': 4, 'name': 'Key dates', 'modules': [],
+            'summary': '''<table><tr><th>Date</th><th>Event</th><th>Time</th></tr>
+                <tr><td>11 May 2027</td><td>Project proposal submission</td><td>11:00</td></tr>
+                <tr><td>11 May 2027</td><td>Project report submission</td><td>11:00</td></tr></table>'''})
+        tasks = self.scan('<p>Project proposal submission (10%) is due on 11th May 2027</p>'
+                          '<p>Project report submission (90%) is due on 11th May 2027</p>')
+        self.assertEqual(len(tasks), 2)
+        self.assertEqual({t['timestamp'] for t in tasks}, {utc(5, 11, 10)})
+        self.assertEqual({t['section'] for t in tasks}, {'Key dates'})
+
     def test_labels_split_lines_and_time_before_date(self):
         self.section['modules'] = [{'modname': 'label', 'name': 'Report', 'id': 20,
                                     'description': '<b>Submission deadline</b><br>11am Thursday 7<sup>th</sup> Jan 2027'}]
