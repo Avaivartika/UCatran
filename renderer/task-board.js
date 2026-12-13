@@ -4,8 +4,16 @@ async function getTaskDetails(id){if(!taskDetailsCache.has(id))taskDetailsCache.
 function isCourseDeadline(task){
  return task.category==='deadline';
 }
+function deadlineTime(task){
+ if(task.dueDay)return task.dueDay.replace(/-/g,'/')+' · 时间未公布';
+ return task.timestamp?date(task.timestamp):'日期待确认';
+}
+function deadlinePassed(task,now=Date.now()/1000){
+ return task.dueDay?now>=task.dayEnd:task.timestamp<now;
+}
+function deadlineOrder(a,b){return (a.timestamp||a.dayStart||0)-(b.timestamp||b.dayStart||0)}
 function isUpcomingDeadline(task, now=Date.now()/1000){
- return isCourseDeadline(task)&&task.timestamp>=now&&!task.completed;
+ return isCourseDeadline(task)&&!deadlinePassed(task,now)&&!task.completed;
 }
 function taskNote(task){
  const card=el('article','task-note');
@@ -31,15 +39,19 @@ function taskNote(task){
  }
  if(task.section)body.append(el('p','hint task-evidence-source','课程章节 · '+task.section));
  const dateRow=el('div','task-date-row');
- const due=el('strong','task-due',task.timestamp?(task.dateLabel||'截止时间')+' · '+date(task.timestamp):'日期待确认');
- if(task.timestamp&&task.timestamp*1000<Date.now()&&!task.completed)due.classList.add('task-past-due');
+ const due=el('strong','task-due',isCourseDeadline(task)?(task.dateLabel||'截止时间')+' · '+deadlineTime(task):[task.pendingWhen,'日期待确认'].filter(Boolean).join(' · '));
+ if(isCourseDeadline(task)&&deadlinePassed(task)&&!task.completed)due.classList.add('task-past-due');
  dateRow.append(due);
  if(task.completed)dateRow.append(el('span','task-status','课程标记已完成'));
  if(task.stale)dateRow.append(el('span','task-stale','缓存任务 · 本次未完整读取'));
  body.insertBefore(dateRow,body.children[2]||null);
+ if(task.dateEvidence){
+  const source=el('p','hint task-evidence-source','日期来源 · '+task.sources.at(-1)+(task.pendingWhen?'':task.dueDay?' · 伦敦日期':' · 伦敦时间'));
+  source.title=task.dateEvidence;dateRow.after(source);
+ }
  const actions=el('div','row task-actions'),details=el('details','task-details'),detailLabel=el('summary','','任务要求与资料'),detailBody=el('div','task-detail-content'),status=el('p','task-work-status');status.setAttribute('role','status');details.append(detailLabel,detailBody);card.append(actions,details,status);
  const explain=btn('✦ 生成任务讲解',()=>generate(),'small task-explain'),exportButton=btn('导出任务资料 ZIP',()=>exportBundle(),'small'),stop=btn('停止',()=>api('cancelTask',{id:task.id}),'ghost small');stop.hidden=true;
- actions.append(explain,exportButton,stop);if(task.url)actions.append(btn('原任务 ↗',()=>api('openLink',{url:task.url}),'ghost small'));
+ actions.append(explain,exportButton,stop);if(task.url)actions.append(btn(task.sectionId&&task.url.includes('#section-')?'查看章节 ↗':'原任务 ↗',()=>api('openLink',{url:task.url}),'ghost small'));
  const ai=el('details','task-ai');
  const aiToggle=el('summary','','展开 AI 任务讲解');
  const aiMeta=el('p','hint'),aiText=el('div','markdown'),aiSources=el('p','task-ai-sources');
@@ -106,7 +118,7 @@ function deadlines(){
  const issues=(coverage?.warnings||[]).length+courses.reduce((n,c)=>n+(c.ok?0:1)+(c.warnings?.length||0),0);
  audit.append(el('summary','',courses.length?'同步范围 · '+courses.filter(c=>c.ok).length+' / '+courses.length+' 门课程'+(issues?' · '+issues+' 项读取提示':''):'同步范围'));
  if(courses.length){
-  audit.append(el('p','',`已从课程活动、完成状态和日历核对。识别出 ${tasks.length} 项截止事项或明确活动。讲义、公告和阅读资料可在「我的课程」查看。`));
+  audit.append(el('p','',`已核对课程活动、章节说明、日期表、完成状态和日历。识别出 ${tasks.length} 项截止事项或明确活动。讲义、公告和阅读资料可在「我的课程」查看。`));
   for(const c of courses) audit.append(el('p',c.ok?'':'task-error',c.course+' · '+(c.ok?'已扫描':'读取失败，保留此前记录')+(c.warnings?.length?' · '+taskWarnings(c.warnings).join('；'):'')));
  }
  for(const warning of taskWarnings(coverage?.warnings||[]))audit.append(el('p','task-error',warning));
@@ -132,11 +144,11 @@ function deadlines(){
    if(query&&!searchable.includes(query))return false;
    if(filter.value==='completed')return task.completed;
    if(filter.value==='action')return task.category==='action'&&!task.completed;
-   if(filter.value==='history')return isCourseDeadline(task)&&task.timestamp<now;
+   if(filter.value==='history')return isCourseDeadline(task)&&deadlinePassed(task,now);
    return isUpcomingDeadline(task,now);
   });
   const direction=filter.value==='history'?-1:1;
-  matches.sort((a,b)=>direction*((a.timestamp||0)-(b.timestamp||0))||a.name.localeCompare(b.name));
+  matches.sort((a,b)=>direction*deadlineOrder(a,b)||a.name.localeCompare(b.name));
   list.replaceChildren();
   count.textContent=matches.length+' 项'+(matches.length>shown?' · 显示前 '+shown+' 项':'');
   for(const task of matches.slice(0,shown))list.append(taskNote(task));

@@ -35,7 +35,8 @@ function fixtures(home) {
   const at = Date.now();
   const deadline = { id:'d1', courseId:snapshot.id, course:snapshot.course, category:'deadline',
     type:'assign', name:'提交期末报告 Final project '+long, description:'请按课程要求提交研究报告。'.repeat(8),
-    url:'https://moodle.ucl.ac.uk/mod/assign/view.php?id=1', timestamp:Math.floor(at/1000)+86400 };
+    sectionId:12, section:'Assessment', dateEvidence:'Report due Monday', sources:['课程章节说明'],
+    url:'https://moodle.ucl.ac.uk/course/view.php?id=1#section-3', timestamp:Math.floor(at/1000)+86400 };
   fs.writeFileSync(path.join(home,'workspace.json'), JSON.stringify({
     config:{model:'sample-extended-model-name-for-layout-testing', shareData:false},
     cache:{ courses:{ at, data:[{ id:snapshot.id, name:snapshot.course, shortname:snapshot.shortname },
@@ -196,6 +197,8 @@ async function run() {
     await button('取消选择');
     await button('全部收起');
     await open('deadlines','.task-note');
+    assert.match(await find('.task-note .task-evidence-source').innerText(),/课程章节说明/);
+    assert.equal(await page.getByRole('button',{name:'查看章节 ↗'}).count(),1);
     await click('.task-coverage summary');
     assert.equal(await page.locator('.task-coverage .task-error').count(),1);
     assert.match(await find('.task-coverage .task-error').innerText(),/共 4 条提示/);

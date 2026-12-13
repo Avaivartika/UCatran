@@ -3,10 +3,11 @@ import hashlib, json, re, time, zipfile, uuid
 from html import unescape
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
-from datetime import datetime, timezone
+from datetime import datetime
 from bs4 import BeautifulSoup
 from course_catalog import public_url, rich_content, course_image_url, safe_component
 from moodle_mcp.moodle import LoginRequired, MoodleTransportError
+from course_deadlines import LONDON, section_candidates, add_text_deadlines
 
 TASK_TYPES = {'assign','coursework','quiz','choice','feedback','questionnaire','survey','workshop','lesson','scorm','attendance','scheduler','hvp','h5pactivity','lti','forum','checklist','data','wiki'}
 ASSESSMENT_WORDS = re.compile(r'assess|assignment|coursework|brief|rubric|criteria|marking|submission|作业|任务|评分|考核', re.I)
@@ -145,6 +146,7 @@ def scan_tasks(m, progress=lambda **_:None):
         if cid and cmid and re.fullmatch(r'/mod/[^/]+/view\.php',urlparse(event.get('url','')).path):
             by_module.setdefault((str(cid),str(cmid)),[]).append(event)
         if cid and event.get('modulename') and event.get('instance'): by_instance.setdefault((str(cid),event['modulename'],str(event['instance'])),[]).append(event)
+    text_candidates = {}
     for index,course in enumerate(courses):
         cid=course['id'];warnings=list(source_warnings.get(str(cid),[]));count=0
         progress(phase='scan',done=index,total=len(courses),message='正在扫描课程活动')
@@ -171,8 +173,10 @@ def scan_tasks(m, progress=lambda **_:None):
             except (LoginRequired, MoodleTransportError): raise
             except Exception: warnings.append('完成状态中有活动未能补充读取（活动 '+cmid+'）。')
         if recovered: sections=list(sections)+[{'id':'completion','name':'完成状态来源补充','modules':recovered}]
+        text_candidates[cid] = []
         for section in sections:
-            if section.get('uservisible') is False: continue
+            if section.get('uservisible') is False or not section.get('visible',1): continue
+            text_candidates[cid].extend(section_candidates(section,course,warnings))
             assessment_count = sum(x.get('uservisible') is not False and x.get('modname') in ASSESSMENTS
                                    for x in section.get('modules', []))
             coursework_count = sum(x.get('uservisible') is not False and x.get('modname') == 'coursework'
@@ -221,6 +225,10 @@ def scan_tasks(m, progress=lambda **_:None):
         tasks[key]={'id':key,'courseId':course.get('id'),'course':course.get('fullname','Moodle 日历'),'image':public_url(course.get('courseimage'),m.settings.base_url) if course.get('courseimage') else '', 'moduleId':None,'instance':event.get('instance'),'type':event.get('modulename') or 'calendar','name':event.get('name','日历事项'),'section':'日历事项','timestamp':event.get('timesort') or event.get('timestart'),'description':plain(event.get('description')),'url':public_url(event.get('url'),m.settings.base_url),'eventIds':[event['id']],'sources':['日历'],'completed':False,'completionKnown':False,'_html':[event.get('description','')],'_attachments':[],'updatedAt':time.time()}
         confirmed = event.get('eventtype') in DEADLINE_EVENTS and bool(event.get('modulename'))
         tasks[key]['category'], tasks[key]['dateLabel'] = classify_task(tasks[key], confirmed) if confirmed else ('calendar', '日历事项')
+    for record in coverage:
+        course=course_map[str(record['courseId'])]
+        add_text_deadlines(tasks, course, text_candidates.get(course['id'], []), record,
+                           m.settings.base_url, course_image_url(course,m.settings.base_url))
     # Retain prior known tasks for failed courses rather than treating failures as empty courses.
     failed={str(c['courseId']) for c in coverage if not c['ok']}
     try:
@@ -266,10 +274,13 @@ def task_details(m, task_id):
         if key not in materials or selected: materials[key]=item
     for attachment in task.get('_attachments',[]): add(attachment,task.get('section',''),task['name'],'任务附件',True)
     for section in sections:
+        if section.get('uservisible') is False or not section.get('visible',1): continue
         for module in section.get('modules',[]):
-            same=bool(target and str(section['id'])==str(target[0]['id']))
+            if module.get('uservisible') is False or not module.get('visible',1): continue
+            same=str(section['id'])==str(task.get('sectionId')) or bool(target and str(section['id'])==str(target[0]['id']))
             direct=str(module['id'])==str(task.get('moduleId'));reference=str(module['id']) in referenced_modules
-            assessment=bool(ASSESSMENT_WORDS.search(module.get('name','')))
+            assessment=bool(ASSESSMENT_WORDS.search(module.get('name','')) or
+                            (task.get('sectionId') and re.search(r'cover[ -]?(page|sheet)|封面',module.get('name',''),re.I)))
             for file in module.get('contents',[]):
                 if file.get('type')!='file': continue
                 quoted=public_url(file.get('fileurl'),m.settings.base_url) in referenced_urls
@@ -388,13 +399,16 @@ def task_context(m,task_id,ids=None,max_chars=20000,progress=lambda **_:None):
             if used>=per_file: warnings.append(file['name']+'：仅发送部分正文片段，完整原文件可通过 ZIP 导出。')
             if target.suffix.lower() in ('.pdf','.docx','.pptx','.xlsx'): warnings.append(file['name']+'：已提取可读文字，图片、图表和扫描内容未作视觉解读。')
         except Exception as error: warnings.append(file['name']+'：未能读取（'+type(error).__name__+'）')
-    return {'task':{k:details.get(k) for k in ('id','name','course','type','sources','completed','completionKnown','stale','timestamp','schedule','url','revision')},'requirements':requirements,'sources':sources,'warnings':warnings,'selectedIds':[f['id'] for f in files]}
+    return {'task':{k:details.get(k) for k in ('id','name','course','type','sources','completed','completionKnown','stale','timestamp','dueDay','pendingWhen','dateEvidence','schedule','url','revision')},'requirements':requirements,'sources':sources,'warnings':warnings,'selectedIds':[f['id'] for f in files]}
 
 def export_task(m,task_id,ids=None,explanation='',progress=lambda **_:None):
     details=task_details(m,task_id);files=selected_materials(details,ids);folder=m.settings.home/'task-exports';folder.mkdir(parents=True,exist_ok=True)
     archive=folder/(uuid.uuid4().hex+'.zip');partial=archive.with_suffix('.zip.partial');manifest=[];total=0
-    utc=datetime.fromtimestamp(details['timestamp'],timezone.utc).isoformat() if details.get('timestamp') else '课程未提供截止日期'
-    requirements=f"# {details['name']}\n\n课程：{details['course']}\n截止时间（UTC）：{utc}\n原页面：{details['url']}\n\n## Moodle 原始任务要求\n\n{details['description'] or '接口未提供完整任务说明，请核对原页面。'}\n"
+    due='课程未提供截止日期'
+    if details.get('timestamp'): due=datetime.fromtimestamp(details['timestamp'],LONDON).isoformat()+'（伦敦时间）'
+    elif details.get('dueDay'): due=details['dueDay']+'（伦敦日期，具体时间未公布）'
+    elif details.get('pendingWhen'): due=details['pendingWhen']+'（日期待确认）'
+    requirements=f"# {details['name']}\n\n课程：{details['course']}\n截止时间：{due}\n原页面：{details['url']}\n\n## Moodle 原始任务要求\n\n{details['description'] or '接口未提供完整任务说明，请核对原页面。'}\n"
     try:
         with zipfile.ZipFile(partial,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as zip:
             zip.writestr('任务要求.md',requirements)
