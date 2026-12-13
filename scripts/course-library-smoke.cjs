@@ -8,6 +8,29 @@ const {_electron:electron}=require('@playwright/test'),fs=require('node:fs'),os=
  async function selectFile(file){await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},file)}
  try{
   let p=await launch();await p.locator('#refresh').click();await p.locator('#notice').filter({hasText:'同步完成'}).waitFor();await p.locator('nav [data-view=courses]').click();await p.locator('.course-card-cover img').waitFor();await p.waitForFunction(()=>document.querySelector('.course-card-cover img').naturalWidth>0);await p.getByRole('button',{name:'浏览课程 →',exact:true}).click();await p.getByText('Introduction to learning',{exact:true}).waitFor();assert.equal(await p.locator('.course-rich ul li').count(),2);assert(await p.locator('.course-chapter span').first().evaluate(n=>n.getBoundingClientRect().width>100));await p.getByRole('button',{name:/Week 2 · 课程资料/}).click();await p.locator('.course-module').getByText('Lecture 2.pdf',{exact:true}).waitFor();assert.equal(await p.locator('.course-file:visible').count(),2);await p.getByLabel('搜索课程内容').fill('Introduction');await p.getByText('Introduction to learning',{exact:true}).waitFor();assert.equal(await p.locator('.course-module').count(),1);assert.equal(await p.locator('.course-file:visible').count(),0);
+  // Many wrapped chapter labels must scroll inside the pane, with their counts
+  // still inside their buttons. A short demo course alone cannot catch flex shrink.
+  const outline=p.locator('.course-outline');
+  await outline.evaluate(nav=>{
+   for(let i=0;i<18;i++){
+    const row=nav.firstElementChild.cloneNode(true);
+    row.removeAttribute('aria-current');
+    row.querySelector('span').textContent='Lecture '+i+' · Introduction to design performance simulation and modelling / '+'课程资料'.repeat(i%4);
+    nav.append(row);
+   }
+  });
+  for(const width of [1260,1024,800,640]){
+   await p.setViewportSize({width,height:700});
+   assert(await outline.evaluate(nav=>{
+    if(nav.scrollHeight<=nav.clientHeight||nav.scrollWidth>nav.clientWidth+1)return false;
+    return [...nav.children].every(row=>{
+     const box=row.getBoundingClientRect(),title=row.firstElementChild.getBoundingClientRect(),meta=row.lastElementChild.getBoundingClientRect();
+     return title.top>=box.top-1&&title.bottom<=meta.top+1&&meta.bottom<=box.bottom+1&&row.scrollHeight<=row.clientHeight+1;
+    });
+   }),'Overlapping course navigation at '+width+'px');
+  }
+  await outline.evaluate(nav=>[...nav.children].slice(2).forEach(row=>row.remove()));
+  await p.setViewportSize({width:1280,height:850});
   await p.getByRole('button',{name:'课程文件 · 2'}).click();
   await p.getByRole('button',{name:'全部收起'}).click();
   assert.equal(await p.locator('.course-file:visible').count(),0);

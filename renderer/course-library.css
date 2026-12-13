@@ -4,6 +4,24 @@
 @media(max-width:1250px){.course-card-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.course-content-layout,.library-layout{grid-template-columns:185px minmax(0,1fr);gap:18px}.library-file-row{align-items:flex-start;flex-wrap:wrap}.library-file-row>.row{max-width:100%}}
 @media(max-width:950px){.course-card-grid{gap:14px}.course-card-body{padding:16px}.course-card-cover{height:140px}.course-content-layout,.library-layout{grid-template-columns:minmax(0,1fr)}.course-outline,.library-groups{position:static;max-height:210px;border:1px solid var(--line);padding:8px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.course-detail-copy{padding:22px}.course-detail-copy h2{font-size:23px}.course-module{padding:17px}.course-file{align-items:flex-start;flex-wrap:wrap}.course-module-head{flex-wrap:wrap}.library-import{flex-wrap:wrap}.library-import select{max-width:230px}}
 @media(max-width:760px){.course-card-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Let the navigation pane scroll, never compress its rows to fit the viewport. */
+.course-outline,.library-groups{
+ min-width:0;scrollbar-width:thin;scrollbar-gutter:stable;
+ grid-auto-rows:max-content;align-content:start;
+}
+.course-outline>.course-chapter,.library-groups>.library-group{
+ flex:none;min-width:0;height:auto;white-space:normal;overflow-wrap:anywhere;
+}
+.course-outline button.course-chapter{gap:4px;padding:10px 11px}
+.course-chapter>span,.course-chapter>small{display:block;min-width:0;max-width:100%}
+.course-chapter>small{font-size:12px;line-height:1.5}
+@media(min-width:951px){
+ .course-content-layout{grid-template-columns:clamp(205px,21vw,300px) minmax(0,1fr)}
+}
+@media(max-width:680px){
+ .course-outline,.library-groups{grid-template-columns:minmax(0,1fr)}
+}
 .course-card-cover:not(.has-course-image){background:linear-gradient(120deg,#233c2870,#233c2830),url('assets/sunlit-lawn.png') center/cover}.course-card-cover:not(.has-course-image):before{content:'默认封面';position:absolute;top:12px;right:12px;border-radius:5px;padding:4px 7px;font-size:10px;background:#162b2480;color:#fff}
 .home-photo-settings{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:22px 0;margin:22px 0}.home-photo-settings h3{margin:0 0 14px}.home-photo-preview{height:150px;max-width:480px;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:center/cover url('assets/sunlit-lawn.png')}.home-photo-preview img{display:block;width:100%;height:100%;object-fit:cover}.home-photo-settings>small{display:block;margin:9px 0 14px;overflow-wrap:anywhere}.home-photo-position{display:flex!important;gap:18px;align-items:center;margin:14px 0!important;font-size:13px}.home-photo-position input{padding:0;width:200px;max-width:70%;accent-color:var(--accent)}.home-photo-settings>.hint{margin:8px 0 0}.hero.custom-home-photo{isolation:isolate;background-image:none!important;overflow:hidden}.home-photo-image{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}.hero.custom-home-photo:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,rgba(12,23,19,.74),rgba(12,23,19,.18) 80%)!important}.hero.custom-home-photo h2{color:#fff!important}.hero.custom-home-photo .hero-copy{position:relative;z-index:0}.hero.custom-home-photo .row button{color:#fff;border-color:#ffffff70;background:#ffffff20}.hero.custom-home-photo .row button.primary{color:#24352c;background:#f5f3e8;border-color:#f5f3e8}
 .library-classify-dialog select{font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:10px;width:100%;max-width:100%;margin:0 0 20px}.library-classify-dialog p{overflow-wrap:anywhere}.library-classify-dialog .row{justify-content:flex-end}
