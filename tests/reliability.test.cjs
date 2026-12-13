@@ -7,6 +7,20 @@ const {createMoodleSync}=require('../desktop/moodle-sync.cjs');
 const {createUpdates}=require('../desktop/updates.cjs');
 const {createFileGuides}=require('../desktop/file-guides.cjs');
 
+test('course groups distinguish site drawings, images, standards and assessment materials',()=>{
+ const source=require('node:fs').readFileSync(require.resolve('../renderer/file-groups.js'),'utf8');
+ const classify=require('node:vm').runInNewContext(source+'\nfileCategory');
+ const kind=(activity,name,section='')=>classify({section,activity,files:[{name}]});
+ assert.equal(kind('Site Plan','screenshot.png'),'图纸与地图');
+ assert.equal(kind('Site Boundary Map','plan.pdf'),'图纸与地图');
+ assert.equal(kind('Site Visit','IMG_1024.JPG'),'照片与图片');
+ assert.equal(kind('Event Photos','file.zip'),'照片与图片');
+ assert.equal(kind('Code of practice for lighting','standard.pdf'),'规范与标准');
+ assert.equal(kind('Project','floor-plan.pdf','Final Assessment - report'),'作业与考核');
+ assert.equal(kind('Task Brief','Lecture 1.pdf'),'作业与考核');
+ assert.equal(kind('Lecture 1','Lecture 1.pdf'),'课件与讲义');
+});
+
 test('updater recovers network errors on its own session and stops on integrity errors',async()=>{
  const updater=new EventEmitter(),routes=[];
  updater.netSession={setProxy:async({mode})=>routes.push(mode),closeAllConnections:async()=>{}};

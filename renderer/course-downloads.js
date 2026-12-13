@@ -132,7 +132,9 @@ function fileSelect(label, options) {
 
 function courseDownloads(data,sections){
  const panel=el('section','course-downloads');
- const guides=groupGuideController(panel);
+ const guides=groupGuideController(panel,()=>{
+  if(search.value.trim()&&panel.isConnected&&!panel.hidden)draw();
+ });
  const allGroups=new Map();
  for(const section of sections){
   for(const module of [null,...section.items]){
@@ -160,7 +162,7 @@ function courseDownloads(data,sections){
  heading.append(title,openLibrary);
  const overview=el('div','file-overview');
  const search=el('input','search');
- search.placeholder='搜索文件、章节、活动或文件夹';
+ search.placeholder='搜索文件、章节、活动或中文用途';
  search.setAttribute('aria-label','搜索课程文件');
  const sectionFilter=fileSelect('文件所属章节',[['','全部章节'],...sections.filter(s=>groups.some(g=>g.chapter===s)).map(s=>[s.id,s.name||'课程概览'])]);
  const sourceFilter=fileSelect('文件来源',[['','全部来源'],...[...new Set(files.map(f=>f.source).filter(Boolean))].map(source=>[source,source])]);
@@ -236,10 +238,11 @@ function courseDownloads(data,sections){
   for(const group of groups){
    if(category&&group.category!==category)continue;
    if(sectionFilter.value&&String(group.chapter.id)!==sectionFilter.value)continue;
+   const matchesGroup=!q||[group.folder,group.activity,group.section,group.category,guides.text(group.key)].join(' ').toLowerCase().includes(q);
    const items=group.files.filter(file=>
     (!sourceFilter.value||sourceFilter.value===file.source)&&
     (!statusFilter.value||statusFilter.value===courseFileState(file).id)&&
-    (!q||[file.name,group.folder,group.activity,group.section].join(' ').toLowerCase().includes(q)));
+    (matchesGroup||file.name.toLowerCase().includes(q)));
    if(!items.length)continue;
    if(!chapters.has(group.chapter))chapters.set(group.chapter,[]);
    chapters.get(group.chapter).push({group,items});
@@ -259,11 +262,11 @@ function courseDownloads(data,sections){
   for(const [section,entries] of chapters){
    const chapterFiles=entries.flatMap(entry=>entry.items);
    const chapter=fileDisclosure({key:JSON.stringify(['chapter',data.id,section.id]),title:section.name||'课程概览',
-    kind:'course-download-chapter',subtitle:entries.length+' 组 · '+fileGroupStats(chapterFiles,true),initial:chapterIndex++===0,filtered});
+    kind:'course-download-chapter',subtitle:entries.length+' 组 · '+fileGroupStats(chapterFiles,true),initial:filtered||chapterIndex++===0,filtered});
    addSelection(chapter.summary,chapterFiles,'本章');
    for(const {group,items} of entries){
     const block=fileDisclosure({key:group.key,title:[group.activity,group.folder].filter(Boolean).join(' / '),
-     kind:'course-download-group',subtitle:group.category+' · '+fileGroupStats(items,true),initial:items.length<=3,filtered});
+     kind:'course-download-group',subtitle:group.category+' · '+fileGroupStats(items,true),initial:items.length<=(filtered?8:3),filtered});
     addSelection(block.summary,items,'本组');
     guides.attach(group,block.heading);
     if(order.value==='updated')items.sort((a,b)=>(b.modified||0)-(a.modified||0));

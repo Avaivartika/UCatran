@@ -65,12 +65,12 @@ function courses(){
  };
  search.oninput=draw;sort.onchange=draw;draw();
 }
-async function browse(c,{files:showFiles=false,refresh=false}={}){
+async function browse(c,{files:showFiles=false,refresh=false,listOffset=window.scrollY}={}){
  const request=++courseRequest;notice('正在读取课程章节和资料…');
  const data=await api('browse',{course:String(c.id),refresh});if(view!=='courses'||request!==courseRequest)return;
  notice(data.stale?'正在显示缓存课程。'+data.warning:'');currentCourse=data;page.replaceChildren();
- const back=btn('← 返回课程',()=>{++courseRequest;currentCourse=null;courseDownloadView=null;render()},'ghost');const links=el('div','row');
- links.append(back,btn('在 Moodle 打开 ↗',()=>api('openLink',{url:data.url||c.url}),'ghost'),btn('刷新课程清单',()=>browse(c,{files:showFiles,refresh:true}),'ghost'));page.append(links);
+ const back=btn('← 返回课程',()=>{++courseRequest;currentCourse=null;courseDownloadView=null;render();window.scrollTo(0,listOffset)},'ghost');const links=el('div','row');
+ links.append(back,btn('在 Moodle 打开 ↗',()=>api('openLink',{url:data.url||c.url}),'ghost'),btn('刷新课程清单',()=>browse(c,{files:showFiles,refresh:true,listOffset}),'ghost'));page.append(links);
  const hero=el('section','course-detail-hero'),copy=el('div','course-detail-copy');copy.append(el('small','',data.shortname||c.shortname),el('h2','',data.course));hero.append(copy);page.append(hero);courseCover(hero,data.image||c.image,data.course+'课程封面');
  const sections=data.sections||[];
  const fileCounts=s=>(s.files||[]).length+(s.items||[]).reduce((n,m)=>n+(m.files||[]).length,0);
@@ -136,6 +136,7 @@ async function browse(c,{files:showFiles=false,refresh=false}={}){
   }
  };
  search.oninput=()=>{shown=30;draw()};filter.onchange=()=>{shown=30;draw()};draw();
+ window.scrollTo(0,0);
 }
 function library(){
  const heading=el('div','library-heading'),copy=el('div');copy.append(el('h2','','我的学习资料'),el('p','hint','按课程、章节和活动归档。支持检索 PDF、TXT、Markdown、CSV 正文。'));heading.append(copy);

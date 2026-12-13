@@ -56,7 +56,7 @@ async function refresh(){
  const issues=(coverage?.warnings?.length||0)+(coverage?.data||[]).reduce((n,c)=>n+(c.ok?0:1)+(c.warnings?.length||0),0);
  notice(r.errors.length?'同步未完成，已保留上次读取的数据。'+r.errors.join('；'):issues?'任务列表已更新。有 '+issues+' 项读取情况需核对，请查看截止日期页。':'同步完成。截止日期不代表作业尚未提交。');
 }
-async function go(v){const request=++courseRequest;view=v;currentCourse=null;notice();await load();if(request===courseRequest)render()}
+async function go(v){const request=++courseRequest;view=v;currentCourse=null;notice();await load();if(request===courseRequest){render();window.scrollTo(0,0)}}
 function render(){applyMoodleButton.hidden=true;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===view));$('#title').textContent=names[view];page.replaceChildren();({home,chat,courses,deadlines,library,todos,services,settings}[view])();showMoodleStatus()}
 for(const [v,title] of Object.entries(names)){const b=btn('',()=>go(v));b.dataset.view=v;b.append(el('span','',icons[v]),el('span','label',title));$('#nav').append(b)}
 $('#refresh').onclick=async()=>{const b=$('#refresh');b.disabled=true;try{await refresh()}catch(e){notice(e.message)}finally{b.disabled=false}};
