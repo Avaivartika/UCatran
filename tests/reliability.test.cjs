@@ -42,26 +42,56 @@ test('updater recovers network errors on its own session and stops on integrity 
  assert.equal(downloads,2);
 });
 
-test('group explanations use only the authorized metadata and cache each file revision',async()=>{
+test('guides require live evidence, restrict lookup to cache and track coursework revisions',async()=>{
  const state={config:{baseUrl:'https://example.org',model:'fixture',shareData:false}};
- let calls=0;
- const service=createFileGuides({getState:()=>state,save:()=>{},getKey:()=>'',getFetch:()=>fetch,generate:async request=>{
-  calls++;
-  assert.equal(request.toolsEnabled,false);
-  assert.doesNotMatch(JSON.stringify(request.messages),/credential|private chat|private path/);
-  return {text:'{"1":"用于课前了解建筑模型的主要指标。"}'};
- }});
+ let calls=0,revision='v1',reads=0,empty=false;
+ const service=createFileGuides({getState:()=>state,save:()=>{},getKey:()=>'',getFetch:()=>fetch,
+  read:async(group,inspect)=>{
+   if(inspect)return {revision};
+   reads++;
+   return {revision,parts:empty?[]:[{name:'demo.pdf',at:'第 2 页',text:'specific calibration method'}],
+    notes:[],total:1,context:{requirements:[{name:'task',text:'submit a chart'}]},briefs:[{name:'brief.pdf',at:'第 3 页',text:'score for daylight modelling'}]};
+  },generate:async request=>{
+   calls++;
+   assert.equal(request.toolsEnabled,false);
+   const messages=JSON.stringify(request.messages);
+   assert.doesNotMatch(messages,/credential|private chat|private path/);
+   assert.match(messages,/specific calibration method/);
+   assert.match(messages,/submit a chart/);
+   assert.match(messages,/score for daylight modelling/);
+   return {text:JSON.stringify({summary:'校准方法',use:'完成图表',priority:'先读',reason:'评分要求',refs:['F1','A1','F456']})};
+  }});
  const groups=[{course:'建筑',section:'第一讲',activity:'指标',description:'https://example.org/?token=credential',
-  files:[{name:'demo.pdf',version:'v1',path:'private path'}],notes:'private chat'}];
+  files:[{id:'id',name:'demo.pdf',version:'v1',relativePath:'private path'}],notes:'private chat'}];
  await assert.rejects(()=>service.request({groups}),/允许/);
- assert.equal(calls,0);
  state.config.shareData=true;
+ assert.deepEqual(await service.request({groups,lookup:true}),[null]);
+ assert.equal(reads,0);
  const [first,second]=await Promise.all([service.request({groups}),service.request({groups})]);
- assert.equal(first[0].text,second[0].text);
+ assert.equal(first[0].summary,second[0].summary);
+ assert.deepEqual(first[0].refs.map(ref=>ref.id),['F1','A1']);
  assert.equal(calls,1);
- groups[0].files[0].version='v2';
+ assert.equal(reads,1);
+ revision='assignment-v2';
+ assert.deepEqual(await service.request({groups,lookup:true}),[null]);
+ assert.equal(reads,1);
  await service.request({groups});
  assert.equal(calls,2);
+ revision='assignment-v3';empty=true;
+ assert((await service.request({groups}))[0].unread);
+ assert.equal(calls,2);
+ assert.throws(()=>service.request({groups:groups.concat(groups)}),/按组/);
+});
+
+test('do not save hallucinated evidence or use assignment text alone to describe a file',async()=>{
+ const state={config:{baseUrl:'https://example.org',model:'fixture',shareData:true}};
+ const service=createFileGuides({getState:()=>state,save:()=>assert.fail('unexpected cache write'),getKey:()=>'',getFetch:()=>fetch,
+  read:async()=>({revision:'r1',context:{requirements:[]},parts:[{name:'a.png',at:'图片',image:'a'.repeat(4000)}],briefs:[],notes:[]}),
+  generate:async({messages})=>{
+   assert.equal(messages[0].content.at(-1).type,'image');
+   return {text:JSON.stringify({summary:'内容',use:'练习',priority:'先读',reason:'重要',refs:['F9','A5']})};
+  }});
+ await assert.rejects(()=>service.request({groups:[{files:[{id:'a'}]}]}),/有效的文件依据/);
 });
 
 test('connector times out the active call and runs the queued call in a fresh worker',async()=>{

@@ -71,79 +71,166 @@ function fileFoldControls(root){
 }
 
 function groupGuideController(root,onBatch){
- const registered=new Map();
- const toolbar=el('div','file-guide-toolbar');
- const status=el('span','course-file-metadata');
+ const registered=new Map(),toolbar=el('div','file-guide-toolbar');
  const enabled=()=>state.config.shareData&&state.config.model&&state.config.baseUrl&&!state.demo;
- const generate=btn('生成中文说明',()=>start(true),'ghost small');
- toolbar.append(status,generate);
- let running=false,stopped=false;
- let error='';
+ const status=el('span','course-file-metadata'),panel=el('div','guide-reading-list');
+ status.setAttribute('role','status');
+ let running=false,stopped=false,restored=false,progress='';
+ const list=btn('阅读顺序',()=>{panel.hidden=!panel.hidden;report()},'small ghost');
+ const stop=btn('停止',async()=>{stopped=true;await api('cancelFileGuide')},'small ghost');
+ panel.hidden=true;
+ toolbar.append(status,list,stop,panel);
+
+ function score(item){
+  if(item.result?.priority)return ['先读','随后读','按需查'].indexOf(item.result.priority);
+  if(!item.automatic)return 20;
+  const title=item.title;
+  if(/coursework[\s_-]*brief|assignment[\s_-]*brief|assessment[\s_-]*brief|rubric|marking criteria|评分|作业要求/i.test(title))return 3;
+  if(/brief|task instructions?|project requirements?|任务说明/i.test(title))return 4;
+  if(/handout|takeaways?|introduction|overview|instructions?|lecture|讲义|概述/i.test(title))return 5;
+  if(/\.pdf$|\.docx$|\.pptx$/i.test(item.facts.files[0].name))return 6;
+  return 10;
+ }
+ function jump(item){
+  const block=item.line.closest('details');
+  const chapter=block?.parentElement.closest('details');
+  if(chapter){chapter.open=true;openFileGroups.set(chapter.dataset.foldKey,true)}
+  block?.scrollIntoView({block:'center'});
+  block?.querySelector('summary')?.focus({preventScroll:true});
+ }
  function report(){
-  const complete=[...registered.values()].filter(item=>item.result).length;
-  const count=registered.size;
-  toolbar.hidden=!count;
-  generate.hidden=running||complete===count||state.demo;
-  generate.textContent=enabled()?(error?'补全说明':'生成中文说明'):'连接模型';
-  if(error)status.textContent=error;
-  else if(!enabled())status.textContent=state.demo?'演示课程':'连接模型并允许发送课程资料后，可自动生成中文用途说明。';
-  else if(running)status.textContent='正在生成中文用途说明 · '+complete+' / '+count+' 组';
-  else if(complete)status.textContent='AI 用途说明 · '+complete+' / '+count+' 组 · 依据课程介绍与文件名';
-  else status.textContent='可按标题、活动说明与文件名生成中文用途说明。';
+  const entries=[...registered.values()],visible=entries.filter(item=>item.line.isConnected);
+  const complete=entries.filter(item=>item.result?.summary).length;
+  toolbar.hidden=!entries.length||state.demo;
+  stop.hidden=!running;
+  list.hidden=!entries.length;
+  list.textContent=panel.hidden?'阅读顺序':'收起顺序';
+  list.setAttribute('aria-expanded',String(!panel.hidden));
+  status.textContent=running?progress:'AI 导读 · 已分析 '+complete+' / '+entries.length+' 组 · 按需取样，不自动读取文件';
+  if(!enabled()&&!state.demo)status.textContent='连接模型并允许发送课程资料后，可按组分析正文。';
+  panel.replaceChildren();
+  if(panel.hidden)return;
+  const ranked=visible.sort((a,b)=>score(a)-score(b));
+  const analyzed=ranked.filter(item=>item.result?.priority);
+  const candidates=ranked.filter(item=>!item.result&&score(item)<10).slice(0,3);
+  if(analyzed.length){
+   panel.append(el('strong','','已分析的资料'));
+   for(const item of analyzed){
+    const b=btn('',()=>jump(item),'guide-rank-row ghost');
+    b.append(priorityBadge(item.result.priority),el('span','',item.title),el('small','',item.result.reason));
+    panel.append(b);
+   }
+  }
+  if(candidates.length){
+   panel.append(el('strong','','建议取样 · 按目录初选，尚未读正文'));
+   for(const item of candidates)panel.append(btn(item.title,()=>jump(item),'guide-jump ghost small'));
+   const read=btn('分析这 '+candidates.length+' 组',()=>analyze(candidates),'primary small');
+   read.disabled=running;
+   panel.append(read);
+  }
+  panel.append(el('small','course-file-metadata','每组最多取 2 份资料的重点页或缩略图，对照同课作业要求和最多 1 份简章。仅在点击分析后发送给当前模型。未下载的文件需临时获取。'));
+ }
+ function priorityBadge(value){
+  const badge=el('span','guide-priority',value);
+  badge.dataset.level=value;
+  return badge;
+ }
+ function action(label,fn){
+  const button=btn(label,fn,'small ghost guide-action');
+  button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation()});
+  return button;
  }
  function render(item){
   const {line,result}=item;
   line.replaceChildren();
-  if(result){
-   line.append(el('span','file-guide-mark','AI'),document.createTextNode(result.text));
-   line.title=result.model+' · 根据章节、活动介绍和文件名生成 · '+fileDate(result.at/1000);
-  }else if(item.pending){
-   line.textContent='正在整理用途…';
+  line.hidden=!!state.demo;
+  if(state.demo)return;
+  if(item.pending){
+   line.append(el('span','guide-wait','正在读取重点内容并对照作业…'));
+   return;
   }
-  line.hidden=!line.hasChildNodes();
+  if(result?.summary){
+   const title=el('span','guide-summary');
+   title.append(priorityBadge(result.priority),el('strong','',result.summary));
+   line.append(title,el('span','guide-use',result.use),el('span','guide-reason',result.reason));
+   const sources=el('span','guide-sources');
+   sources.hidden=!item.expanded;
+   const first=result.coverage.find(source=>!source.assignment);
+   const pages=result.read===1&&first?.pages?' · '+new Set(first.places.map(p=>p.replace(/图像$/,''))).size+'/'+first.pages+' 页':'';
+   const expand=action((item.expanded?'收起依据':'查看依据')+' · 取样 '+result.read+'/'+result.total+' 份'+pages,()=>{
+    item.expanded=!item.expanded;render(item);
+   });
+   expand.setAttribute('aria-expanded',String(!!item.expanded));
+   for(const ref of result.refs){
+    const entry=el('span','guide-source');
+    entry.append(el('strong','',(ref.id[0]==='A'?'作业 · ':'资料 · ')+ref.name+' · '+ref.at));
+    if(ref.text)entry.append(el('span','',ref.text));
+    sources.append(entry);
+   }
+   for(const part of result.coverage)sources.append(el('span','guide-range',(part.assignment?'对照 · ':'取样 · ')+part.name+(part.pages?'（共 '+part.pages+' 页）':'')+' · '+part.places.join('、')));
+   for(const note of result.notes)sources.append(el('span','guide-range',note));
+   sources.append(el('span','guide-range',result.model+' · '+fileDate(result.at/1000)+' · 优先级为学习建议'));
+   const rerun=action('重新分析',()=>analyze([item],true));
+   rerun.disabled=running;
+   sources.append(rerun);
+   line.append(expand,sources);
+  }else{
+   if(result?.unread)line.append(el('span','guide-range','未读取到内容 · '+(result.notes[0]||'文件没有可用正文')));
+   const read=action(enabled()?(result?.unread||item.error?'重新分析':'分析本组'):'连接模型',()=>analyze([item],!!result));
+   read.title='取样本组最多两份资料，结合课程与作业要求分析。只发送选取的正文或缩略图。';
+   read.disabled=running;
+   line.append(read);
+  }
+  if(item.error)line.append(el('span','guide-error',item.error));
  }
  function attach(group,heading){
   let item=registered.get(group.key);
   if(!item){
-   const line=el('span','file-guide-text');
-   const facts={course:group.course,section:group.section,activity:group.activity,folder:group.folder,description:group.description,
-    files:group.files.map(f=>({name:f.name,version:f.version||String(f.modified||'')}))};
-   item={facts,line,automatic:group.automatic!==false};
+   const facts={courseId:group.courseId,course:group.course,section:group.section,activity:group.activity,
+    files:group.files.map(f=>({id:f.id||f.resourceId,relativePath:f.relativePath,version:f.version||String(f.modified||''),name:f.name}))};
+   item={facts,line:el('span','file-guide-text'),title:[group.activity,group.folder].filter(Boolean).join(' / ')||group.files[0].name,automatic:group.automatic!==false};
    registered.set(group.key,item);
   }
   render(item);
   heading.append(item.line);
  }
- async function start(manual=false){
-  if(!enabled()){
-   report();
-   if(manual)await go('settings');
-   return;
-  }
-  if(running||stopped&&!manual)return;
-  const queue=[...registered.values()].filter(item=>!item.result&&(manual||item.automatic));
-  if(!queue.length){report();return}
-  running=true;error='';stopped=false;report();
+ async function analyze(items,force=false){
+  if(running)return;
+  if(!enabled()){await go('settings');return}
+  running=true;stopped=false;
   try{
-   while(queue.length&&root.isConnected&&toolbar.isConnected&&!root.hidden){
-    const batch=queue.splice(0,12);
-    for(const item of batch){item.pending=true;render(item)}
+   for(const [i,item] of items.entries()){
+    if(stopped||!root.isConnected||!toolbar.isConnected||root.hidden)break;
+    progress='按需分析 '+(i+1)+' / '+items.length+' · '+item.title;
+    item.pending=true;item.error='';
+    registered.forEach(render);report();
     try{
-     const results=await api('fileGuides',{groups:batch.map(item=>item.facts)});
-     batch.forEach((item,i)=>item.result=results[i]);
-     onBatch?.();
-     if(results.some(item=>!item))error='部分用途说明未生成，可补全缺失的分组。';
-    }finally{
-     for(const item of batch){item.pending=false;render(item)}
-     report();
-    }
+     const [result]=await api('fileGuides',{groups:[item.facts],force});
+     if(!stopped)item.result=result;
+    }catch(error){if(!stopped)item.error=error.message}
+    finally{item.pending=false;render(item)}
    }
-  }catch(e){
-   stopped=true;
-   error='用途说明暂时不可用。'+e.message;
   }finally{
-   running=false;report();
+   running=false;registered.forEach(render);report();onBatch?.();
   }
  }
- return {toolbar,attach,start,report,text:key=>registered.get(key)?.result?.text||''};
+ async function start(){
+  report();
+  if(restored||!enabled())return;
+  restored=true;
+  const entries=[...registered.values()];
+  for(let from=0;from<entries.length;from+=100){
+   if(!root.isConnected||!toolbar.isConnected)break;
+   const batch=entries.slice(from,from+100);
+   try{
+    const cached=await api('fileGuides',{groups:batch.map(item=>item.facts),lookup:true});
+    batch.forEach((item,i)=>{if(!item.pending&&!item.result&&cached[i]){item.result=cached[i];render(item)}});
+   }catch{return}
+  }
+  report();onBatch?.();
+ }
+ return {toolbar,attach,start,report,text(key){
+  const r=registered.get(key)?.result;
+  return r?.summary?[r.summary,r.use,r.reason,r.priority].join(' '):'';
+ }};
 }

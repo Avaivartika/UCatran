@@ -21,6 +21,9 @@ def course_snapshot(course, rich):
     except (OSError, ValueError): return file, None
 
 def run(method, args):
+    if method == 'guide_sources':
+        from guide_evidence import read_group
+        return read_group(s,args['group'],args.get('inspect',False))
     if method in ('search_library','index_library'):
         from library_index import search_library
         return search_library(s.download_dir,s.home,args.get('query',''),args.get('rebuild',False),args.get('scope',''))

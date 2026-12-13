@@ -16,6 +16,10 @@ The desktop application uses the upstream Python login and Moodle client directl
 through a local JSON bridge. It does not expose an MCP listener or arbitrary tools.
 Electron and npm dependency notices remain in their distributed packages.
 
+File previews and document excerpts use Pillow, pillow-heif, pypdfium2
+(including PDFium) and rhino3dm. Their packaged notices and license files
+are included with the Python distributions under resources/runtime/site.
+
 ## Pi (0.3.0 architecture)
 
 Uses @earendil-works/pi-agent-core 0.84.4 and @earendil-works/pi-ai 0.84.4,

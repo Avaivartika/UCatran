@@ -96,6 +96,7 @@ const workerOptions={start:startWorker,terminate:terminateWorker,timeout:method=
 const foreground=createConnectorWorker({...workerOptions,onProgress:progress=>emit({type:'taskProgress',...progress})});
 const background=createConnectorWorker(workerOptions);
 const artwork=createConnectorWorker(workerOptions);
+const guideReader=createConnectorWorker(workerOptions);
 const downloads=createConnectorWorker({...workerOptions,
  timeout:method=>method==='download_resources'?900_000:workerOptions.timeout(method),
  onProgress:progress=>emit({type:'downloadProgress',...progress})});
@@ -163,7 +164,10 @@ async function callTool(name,args={}){
 }
 const modelServices={getState:()=>state,save,getKey:()=>state.config.authMode==='codex-local'?accessToken():key(),getFetch:()=>createModelFetch(win.webContents.session)};
 const taskService=createTaskService({...modelServices,rpc,stopWorker,getWindow:()=>win,dialog,emit,isChatBusy:()=>chatBusy,connectorHome});
-const fileGuides=createFileGuides(modelServices);
+const fileGuides=createFileGuides({...modelServices,
+ read:(group,inspect)=>rpc('guide_sources',{group,inspect},guideReader),
+ stop:()=>guideReader.stop(),
+});
 async function action(method,args={}){
  if(method==='updateStatus')return updates.status();
  if(method==='checkUpdates')return updates.check();
@@ -171,6 +175,7 @@ async function action(method,args={}){
  if(method==='moodleOnline'){autoSync(true);return true}
  if(accountBusy&&['taskDetails','summarizeTask','exportTask','courseImage','browse','download','downloadResources','organizeLibrary','chat','fileGuides'].includes(method))throw Error('请等 Moodle 登录操作结束后再读取课程');
  if(method==='fileGuides')return fileGuides.request(args);
+ if(method==='cancelFileGuide'){fileGuides.reset();return true}
  if(taskService.handles(method))return taskService.handle(method,args);
  if(taskService.busy&&['browse','download','searchLibrary','organizeLibrary','chat','testConnection'].includes(method))throw Error('正在处理任务资料，请完成或停止后重试');
  if(method==='chats')return [...state.savedChats.filter(c=>c.id!==state.chatId),snapshotChat()].map(({id,title,updatedAt})=>({id,title,updatedAt,current:id===state.chatId})).sort((a,b)=>b.updatedAt-a.updatedAt);
@@ -329,7 +334,7 @@ app.whenReady().then(()=>{
   version:app.getVersion(),
   updater:installed?require('electron-updater').autoUpdater:null,
   changed:status=>emit({type:'updates',status}),
-  canRestart:()=>!chatBusy&&!taskService.busy&&!accountBusy&&!libraryBusy&&!moodleSync.isRunning()&&!foreground.isRunning(),
+  canRestart:()=>!chatBusy&&!taskService.busy&&!accountBusy&&!libraryBusy&&!fileGuides.busy&&!moodleSync.isRunning()&&!foreground.isRunning(),
  });
  syncWindowTheme();
  if(process.platform==='win32'&&app.isPackaged){
@@ -378,4 +383,4 @@ app.whenReady().then(()=>{
  // Reminders apply only to explicit local tasks, while this app is running.
  setInterval(()=>{const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London'}).format(new Date());for(const t of state.todos){const marker=t.id+':'+today;if(!t.done&&t.due&&t.due<=today&&!state.notified.includes(marker)){if(Notification.isSupported())new Notification({title:'学习待办提醒',body:t.title}).show();state.notified.push(marker)}}state.notified=state.notified.slice(-500);save()},60000).unref();
 });
-app.on('window-all-closed',()=>app.quit());app.on('before-quit',()=>{controller?.abort();moodleSync.invalidate();background.stop();artwork.stop();downloads.stop();stopWorker()});
+app.on('window-all-closed',()=>app.quit());app.on('before-quit',()=>{controller?.abort();fileGuides.reset();moodleSync.invalidate();background.stop();artwork.stop();downloads.stop();stopWorker()});

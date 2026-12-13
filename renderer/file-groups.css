@@ -43,3 +43,33 @@ details[open]>.file-disclosure-header::before{transform:rotate(45deg)}
  .course-download-toolbar strong{width:100%}
  .course-download-toolbar button{padding:7px 10px}
 }
+
+.file-guide-toolbar{padding:6px 0}
+.file-guide-toolbar button[hidden],.guide-reading-list[hidden],.guide-sources[hidden]{display:none}
+.file-guide-toolbar .course-file-metadata{min-width:175px}
+.guide-reading-list{width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:color-mix(in srgb,var(--paper),white 45%);padding:16px;border-radius:12px;border:1px solid var(--line)}
+.guide-reading-list>strong,.guide-reading-list>small{flex:1 0 100%;font-size:13px}
+.guide-reading-list>small{margin-top:6px}
+.guide-reading-list>strong:not(:first-child){margin-top:10px}
+.guide-reading-list button.guide-rank-row{display:flex;align-items:center;flex-wrap:wrap;width:100%;justify-content:flex-start;gap:8px;text-align:left;border-radius:6px;padding:7px 4px;white-space:normal;overflow-wrap:anywhere}
+.guide-rank-row small{font-size:13px;font-weight:400;color:var(--muted)}
+.guide-reading-list .guide-jump{white-space:normal;text-align:left;max-width:100%;overflow-wrap:anywhere}
+.file-disclosure-heading .file-guide-text{margin:6px 0 0}
+.file-disclosure-heading .guide-action{color:var(--accent);font-weight:600;padding:3px 7px;font-size:12px;line-height:1.6;background:color-mix(in srgb,var(--accent) 6%, transparent);border-radius:6px}
+.file-disclosure-heading .guide-action:hover{background:color-mix(in srgb,var(--accent) 13%,transparent)}
+.guide-summary,.guide-use,.guide-reason,.guide-source,.guide-range,.guide-sources,.guide-error{display:block}
+.guide-summary{margin-top:10px}
+.guide-summary strong{display:inline;font-weight:600}
+.guide-priority{padding:3px 8px;font-size:12px;font-weight:650;line-height:1.65;border-radius:6px;color:#414a52;background:#e5e9ed;white-space:nowrap;margin-right:7px}
+.guide-priority[data-level="先读"]{background:var(--accent);color:white}
+.guide-priority[data-level="随后读"]{background:#ede4c6;color:#604e1d}
+.guide-use{margin-top:4px}
+.guide-reason{margin:4px 0 8px;color:var(--muted)}
+.guide-sources{padding:10px 12px 4px;margin-top:6px;border-left:3px solid var(--line);cursor:text;user-select:text;background:color-mix(in srgb,white 28%,transparent)}
+.guide-source{margin-bottom:10px}
+.guide-source>strong{font-size:12px}
+.guide-source>span{display:block;margin:4px 0;line-height:1.5}
+.guide-range{font-size:12px;color:var(--muted)}
+.guide-sources .guide-action{margin-top:5px}
+.guide-error{color:#8a392f;font-size:13px}
+.guide-wait{font-size:13px;color:var(--accent)}

@@ -19,6 +19,7 @@ export async function runPiAgent({messages,session,config,apiKey,callTool,onEven
  if(protocol==='openai-codex-responses'&&config.baseUrl!=='https://chatgpt.com/backend-api/codex')throw Error('Codex 登录只能用于官方服务');
  const model={id:config.model,name:config.model,api:protocol,provider:protocol==='openai-codex-responses'?'openai-codex':'ucl-custom',baseUrl:config.baseUrl.replace(/\/$/,''),reasoning:options.reasoning!=='auto',input:['text'],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:config.modelContextWindow||32768,maxTokens:options.maxOutputTokens,compat:{supportsDeveloperRole:false,supportsStore:false,supportsReasoningEffort:options.reasoning!=='auto',maxTokensField:'max_tokens'}};
  let turns=0,limited=false,transportError,compaction=session?.compaction;
+ if(Array.isArray(messages.at(-1)?.content)&&messages.at(-1).content.some(part=>part.type==='image'))model.input=['text','image'];
  const snapshot=()=>({version:1,engine:'pi',messages:agent.state.messages,compaction});
  const summarize=async(previous,chunk)=>{
   const summaryModel={...model,reasoning:false};
@@ -52,7 +53,8 @@ export async function runPiAgent({messages,session,config,apiKey,callTool,onEven
  });
  const abort=()=>agent.abort();signal?.addEventListener('abort',abort,{once:true});
  try{
-  await agent.prompt(messages.at(-1).content);
+  const content=messages.at(-1).content;
+  await agent.prompt(Array.isArray(content)?{role:'user',content,timestamp:Date.now()}:content);
   if(signal?.aborted)throw Error('已停止');
   if(limited)throw Error(`本次达到 ${options.maxTurns} 轮工具调用上限，请调整上限或缩小任务范围`);
   const last=agent.state.messages.filter(m=>m.role==='assistant').at(-1);

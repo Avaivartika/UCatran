@@ -188,7 +188,7 @@ function library(){
      subtitle:groups.size+' 组 · '+fileGroupStats(chapterFiles,false),initial:files.length<=12||chapterIndex++===0});
     for(const [activityId,{activity,files:group}] of groups){
      const key=JSON.stringify(['library',scope,sectionId,activityId]);
-     const info={key,course:title,section:name,activity:group[0].activity,folder:group[0].sourceFolder,
+     const info={key,courseId:/^Moodle\/(\d+) · /.exec(scope)?.[1],course:title,section:name,activity:group[0].activity,folder:group[0].sourceFolder,
       files:group,automatic:group.every(f=>!!f.resourceId)};
      const {details:container,heading}=fileDisclosure({key,title:activity||'本地文件',kind:'library-activity-bucket',
       subtitle:fileCategory(info)+' · '+fileGroupStats(group,false),initial:group.length<=5});

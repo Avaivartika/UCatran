@@ -322,10 +322,15 @@ def cached_material(m, material, limit=250*1024*1024):
         refreshed.unlink(missing_ok=True)
     return target
 
-def extract_task_file(target):
+def extract_task_file(target, sample_limit=None):
     """Text extraction for common teaching formats; originals remain in ZIP exports."""
     from library_index import extract
     suffix=target.suffix.lower()
+    if sample_limit and suffix in ('.txt','.md','.csv','.html','.htm'):
+        with target.open(encoding='utf-8-sig',errors='replace') as stream:
+            text=stream.read(sample_limit*4000)
+        yield 0,plain(text) if suffix in ('.html','.htm') else text
+        return
     if suffix in ('.pdf','.txt','.md','.csv'): yield from extract(target);return
     if suffix in ('.html','.htm'):
         yield 0,plain(target.read_text(encoding='utf8',errors='replace'));return
@@ -336,16 +341,23 @@ def extract_task_file(target):
             if archive.getinfo(name).file_size>20*1024*1024: raise ValueError('文档内部 XML 过大，未完整提取')
             return ET.fromstring(archive.read(name))
         def texts(node): return ' '.join(n.text or '' for n in node.iter() if n.tag.split('}')[-1]=='t')
+        def selected(names):
+            if sample_limit and len(names)>sample_limit:
+                for i in range(sample_limit):
+                    ix=round(i*(len(names)-1)/max(1,sample_limit-1))
+                    yield ix+1,names[ix]
+            else:
+                yield from enumerate(names,1)
         if suffix=='.docx':
             root=xml('word/document.xml')
             yield 0,'\n'.join(texts(p) for p in root.iter() if p.tag.split('}')[-1]=='p')
         elif suffix=='.pptx':
             names=sorted((n for n in archive.namelist() if re.fullmatch(r'ppt/slides/slide\d+\.xml',n)),key=lambda n:int(re.search(r'slide(\d+)',n).group(1)))
-            for index,name in enumerate(names,1): yield index,texts(xml(name))
+            for index,name in selected(names): yield index,texts(xml(name))
         else:
             strings=[texts(n) for n in xml('xl/sharedStrings.xml')] if 'xl/sharedStrings.xml' in archive.namelist() else []
-            names=sorted(n for n in archive.namelist() if re.fullmatch(r'xl/worksheets/sheet\d+\.xml',n))
-            for index,name in enumerate(names,1):
+            names=sorted((n for n in archive.namelist() if re.fullmatch(r'xl/worksheets/sheet\d+\.xml',n)),key=lambda n:int(re.search(r'sheet(\d+)',n).group(1)))
+            for index,name in selected(names):
                 values=[]
                 for cell in xml(name).iter():
                     if cell.tag.split('}')[-1]!='c': continue
@@ -353,6 +365,7 @@ def extract_task_file(target):
                     if cell.get('t')=='s' and value.isdigit() and int(value)<len(strings): value=strings[int(value)]
                     elif cell.get('t')=='inlineStr':value=texts(cell)
                     values.append(cell.get('r','')+': '+value)
+                    if sample_limit and len(values)>=sample_limit*100:break
                 yield index,'\n'.join(values)
 
 def task_context(m,task_id,ids=None,max_chars=20000,progress=lambda **_:None):

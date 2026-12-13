@@ -1,5 +1,15 @@
 import {createHash} from 'node:crypto';
-export const estimateTokens=messages=>Math.ceil(Buffer.byteLength(JSON.stringify(messages),'utf8')/2);
+export function estimateTokens(messages){
+ let images=0;
+ const text=JSON.stringify(messages,(key,value)=>{
+  if(value?.type==='image'&&value.mimeType?.startsWith('image/')&&typeof value.data==='string'){
+   images++;
+   return '[image]';
+  }
+  return value;
+ });
+ return Math.ceil(Buffer.byteLength(text,'utf8')/2)+images*1300;
+}
 const digest=messages=>createHash('sha256').update(JSON.stringify(messages)).digest('hex');
 export function projectContext(messages,entry){
  if(!entry||entry.cut>messages.length||digest(messages.slice(0,entry.cut))!==entry.digest)return messages;

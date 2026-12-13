@@ -143,7 +143,7 @@ function courseDownloads(data,sections){
     const folder=fileFolder(file.filepath);
     const key=JSON.stringify(['course',data.id,section.id,module?.id,folder]);
     if(!allGroups.has(key))allGroups.set(key,{
-     key,course:data.course,section:section.name,chapter:section,module,folder,
+     key,courseId:data.id,course:data.course,section:section.name,chapter:section,module,folder,
      activity:module?.name||'章节正文',description:module?.description||(!module?section.summary:''),files:[]
     });
     allGroups.get(key).files.push(file);
