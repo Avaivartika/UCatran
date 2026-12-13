@@ -137,6 +137,10 @@ Agent 运行时使用 `@earendil-works/pi-agent-core@0.84.4`，模型传输使�
 
 ## Windows 兼容与发布验证
 
+Windows 构建会在上传前对打包后的应用执行 `npm run test:layout`。测试使用独立临时工作区和合成课程，通过实际点击页面、改变窗口大小和设置 80% 至 200% 的页面缩放，检查长标题、窄屏工具栏、滚动区、弹窗及发送按钮等。可用 `UCL_STUDY_EXECUTABLE` 指定待验收的程序，使用 `UCATRAN_TEST_DPI` 传入设备缩放系数（例如 `1.5`）。本地需要截图时可将 `UCATRAN_LAYOUT_OUTPUT` 指向不提交到仓库的目录。
+
+发布前还需在 Windows 安装版中逐页操作。检查已登录课程的长章节、课程文件分组、任务原文和讲解的展开与收起、资料库分类、待办、校园服务、助手设置及软件更新。真实课程和账号截图只在本机核对。
+
 从 0.10.4 起，Windows 安装版可在「设置 → 软件更新」检查和安装正式版。发布 Windows 正式版时，将同一次构建生成的安装程序、对应的 `.exe.blockmap` 和 `latest.yml` 一起上传到该版本的 GitHub Release，再将其设为最新正式版。
 
 0.5.0 提供 Windows 原生标题栏按钮、独立 Python 3.12 x64、UTF-8 中文资料读取、Edge/Chrome 登录选择、连接器进程树清理和 Windows ICO 图标。安装/升级默认保留工作区；卸载也保留用户数据。

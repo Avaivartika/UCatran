@@ -3,7 +3,7 @@ function chatSessions(){
  const row=el('div','chat-toolbar row'),select=el('select');select.setAttribute('aria-label','历史对话');select.disabled=busy;
  api('chats').then(chats=>{for(const chat of chats){const option=el('option','',chat.title);option.value=chat.id;option.selected=chat.current;select.append(option)}}).catch(e=>notice(e.message));
  select.onchange=async()=>{try{await api('switchChat',{id:select.value});trace=[];streamText='';await load();render()}catch(e){notice(e.message)}};
- const create=btn('新对话',async()=>{await api('newChat');trace=[];streamText='';await load();render()},'small');create.disabled=busy;row.append(select,create,agentControls());return row;
+ const create=btn('新对话',async()=>{await api('newChat');notice();trace=[];streamText='';await load();render()},'small');create.disabled=busy;row.append(select,create,agentControls());return row;
 }
 const effortNames={auto:'自动（服务默认）',none:'不推理',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最大',ultra:'Ultra'};
 function agentSettingsForm(){
@@ -35,6 +35,7 @@ function agentControls(){
  const header=el('div','row');header.append(title,close);dialog.append(header,agentSettingsForm(),btn('清空当前对话',async()=>{await api('clearChat');dialog.close();await load();trace=[];render()},'ghost small'));
  const caption=()=>`${state.config.model||'选择模型'} · ${effortNames[state.config.reasoning||'auto']} ⚙`;
  const open=btn(caption(),()=>dialog.showModal(),'small');open.setAttribute('aria-label','打开助手设置');
- dialog.addEventListener('agent-settings-applied',()=>{open.textContent=caption();dialog.close()});
+ open.title=caption();
+ dialog.addEventListener('agent-settings-applied',()=>{open.title=open.textContent=caption();dialog.close()});
  wrap.append(open,dialog);return wrap;
 }

@@ -84,6 +84,14 @@ function taskNote(task){
  async function exportBundle(){await ensureDetails();busy(true);status.textContent='正在准备任务资料包…';try{const result=await api('exportTask',{id:task.id,materialIds:[...selected]});status.textContent=result.canceled?'已取消导出':`ZIP 已导出，包含任务要求及 ${result.included} 份资料。`+(result.unavailable?.length?`有 ${result.unavailable.length} 份未能获取，详见包内资料清单。`:'');}finally{busy(false)}}
  details.ontoggle=()=>{if(details.open&&!loaded&&!loading)ensureDetails().catch(e=>notice(e.message))};requestAnimationFrame(()=>courseCover(image,task.image||course?.image,task.course+'课程图片'));return card;
 }
+function taskWarnings(warnings=[]){
+ const counts=new Map();
+ for(const warning of warnings){
+  const message=String(warning).replace(/^([a-z0-9_]+) 专用接口/i,(_,type)=>(taskTypeNames[type]||type)+'接口');
+  counts.set(message,(counts.get(message)||0)+1);
+ }
+ return [...counts].map(([message,count])=>count>1?message+'（共 '+count+' 条提示）':message);
+}
 function deadlines(){
  if(activeTaskWork){const banner=el('div','task-active-banner');banner.append(el('span','','任务正在后台处理'),btn('停止当前任务',()=>activeTaskWork?api('cancelTask',{id:activeTaskWork}):notice('任务已结束'),'small'));page.append(banner)}
  const records=state.cache.deadlines?.data||[],coverage=state.cache.taskCoverage;
@@ -99,9 +107,9 @@ function deadlines(){
  audit.append(el('summary','',courses.length?'同步范围 · '+courses.filter(c=>c.ok).length+' / '+courses.length+' 门课程'+(issues?' · '+issues+' 项读取提示':''):'同步范围'));
  if(courses.length){
   audit.append(el('p','',`已从课程活动、完成状态和日历核对。识别出 ${tasks.length} 项截止事项或明确活动。讲义、公告和阅读资料可在「我的课程」查看。`));
-  for(const c of courses) audit.append(el('p',c.ok?'':'task-error',c.course+' · '+(c.ok?'已扫描':'读取失败，保留此前记录')+(c.warnings?.length?' · '+c.warnings.join('；'):'')));
-  for(const warning of coverage.warnings||[])audit.append(el('p','task-error',warning));
+  for(const c of courses) audit.append(el('p',c.ok?'':'task-error',c.course+' · '+(c.ok?'已扫描':'读取失败，保留此前记录')+(c.warnings?.length?' · '+taskWarnings(c.warnings).join('；'):'')));
  }
+ for(const warning of taskWarnings(coverage?.warnings||[]))audit.append(el('p','task-error',warning));
  page.append(audit);
  if(!records.some(task=>task.category)){
   page.append(empty('请重新同步课程任务','点击右上角「同步 Moodle」，按任务证据整理已缓存的课程记录。'));

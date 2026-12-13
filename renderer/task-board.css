@@ -143,6 +143,18 @@
   border-color: var(--note-ink);
 }
 .task-details, .task-ai { border-top: 1px solid color-mix(in srgb, var(--note-edge) 74%, transparent); }
+.task-details[open], .task-ai[open] {
+  max-height: min(65dvh, 640px);
+  overflow: auto;
+  scroll-padding-top: 50px;
+  scrollbar-width: thin;
+}
+.task-details[open] > summary, .task-ai[open] > summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: color-mix(in srgb, var(--note-paper) 78%, white);
+}
 .task-details > summary, .task-ai > summary { cursor: pointer; font-weight: 600; font-size: 13px; padding: 11px 18px; background: #fffdf737; }
 .task-details > summary:hover, .task-ai > summary:hover { background: #fffdf773; }
 .task-details > summary:focus-visible, .task-ai > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }

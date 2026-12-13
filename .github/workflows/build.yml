@@ -34,6 +34,12 @@ jobs:
       - run: npm run package:${{ matrix.target }} -- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Check packaged Windows layouts at multiple zoom levels
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          $env:UCL_STUDY_EXECUTABLE = (Resolve-Path -LiteralPath 'dist/win-unpacked/UCatran.exe').Path
+          npm run test:layout
       - uses: actions/upload-artifact@v4
         with:
           name: UCatran-${{ matrix.target }}

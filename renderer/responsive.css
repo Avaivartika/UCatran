@@ -1,0 +1,175 @@
+/* The custom title bar stays above scrolled and keyboard-focused content. */
+:root { --chrome: max(35px, env(titlebar-area-height, 35px)); }
+html { scroll-padding-top: calc(var(--chrome) + 8px); }
+.titlebar { height: var(--chrome); }
+aside { top: var(--chrome); }
+main { margin-top: var(--chrome); overflow-wrap: anywhere; }
+#demo:empty, .task-activity:has(.trace:empty) { display: none; }
+#notice:not(:empty) {
+  top: var(--chrome);
+  max-height: 20dvh;
+  overflow: auto;
+  flex: none;
+}
+header, .header-actions, .task-active-banner { flex-wrap: wrap; }
+header > *, .hero-copy, .course-detail-copy, .settings, .panel,
+.task-form input, .agent-controls-row > *, .file-guide-toolbar > * { min-width: 0; }
+button, select, input, textarea { max-width: 100%; }
+select { text-overflow: ellipsis; }
+.course-card-body, .search-hit, .library-scope-title, .agent-dialog, .file-disclosure-header,
+.course-module, .course-section-title, .course-rich, .trace { overflow-wrap: anywhere; }
+.course-card-body h3, .search-hit strong { white-space: normal; }
+.course-card-cover { flex: none; }
+.course-card-body .code, .course-progress progress { max-width: 100%; min-width: 0; }
+.course-cover-code { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.course-rich img, .table-scroll, .markdown pre { max-width: 100%; }
+.table-scroll, .markdown pre { overflow-x: auto; }
+.markdown th, .markdown td { min-width: 5em; }
+.library-file-row .grow { flex: 1 1 16rem; }
+.library-file-row > .row { flex-wrap: wrap; }
+.file-guide-toolbar .course-file-metadata { min-width: min(175px, 100%); }
+.course-download-toolbar { top: var(--chrome); }
+main:has(#notice:not(:empty)) .course-download-toolbar { position: static; }
+.course-outline, .library-groups { top: calc(var(--chrome) + 12px); }
+main:has(#notice:not(:empty)) :is(.course-outline,.library-groups) { top: calc(var(--chrome) + 20dvh); }
+.columns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 395px), 1fr)); }
+.list-row:has(.date) { flex-wrap: wrap; gap: 8px; }
+.list-row:has(.date) .grow { flex-basis: 12em; }
+.task-form { flex-wrap: wrap; }
+.task-form input:first-child { flex: 1 1 15rem; }
+.task-form input[type=date] { width: auto; }
+.board-lane .list-row .ghost, .list-row .check { flex: none; }
+.pet-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr)); }
+.pet-choice { min-width: 0; }
+.theme-choice { text-align: left; }
+.agent-dialog { overscroll-behavior: contain; scroll-padding-block: 68px 10px; }
+.agent-dialog .agent-field select { width: 100%; max-width: 100%; }
+.agent-dialog .agent-field { flex: 1 1 13rem; }
+.agent-dialog .agent-controls input[type=number] { width: 100%; }
+.agent-dialog .agent-controls input { min-width: 0; }
+.agent-dialog .row:first-child { position: sticky; top: -24px; background: var(--paper); z-index: 1; padding-block: 8px; }
+
+/* Each toolbar stays on one row. Wide content scrolls inside the conversation. */
+main:has(.chat-layout) { height: calc(100dvh - var(--chrome)); }
+main:has(.chat-layout) > header { flex: none; }
+.chat-layout .chat-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.7fr); }
+.chat-toolbar select { width: 100%; min-width: 0; }
+.chat-toolbar .agent-settings-trigger { max-width: 100%; }
+.agent-settings-trigger > button { display: block; max-width: 100%; }
+.chat-layout .messages { min-width: 0; min-height: 68px; }
+.chat-layout .composer textarea { display: block; max-height: min(22dvh, 180px); }
+.composer-footer { flex-wrap: nowrap; }
+.composer-footer button { flex: none; }
+.chat-layout .trace { max-height: 14dvh; white-space: pre-wrap; }
+.chat-layout .task-activity { min-height: 0; }
+.chat-intro { padding-block: 16px; }
+@media (max-width: 1000px), (max-height: 620px) {
+  .course-download-toolbar { position: static; }
+  .course-file .course-file-actions { max-width: 100%; }
+  .chat-layout .composer { padding: 8px; }
+  .chat-intro > .logo { height: 42px; font-size: 34px; }
+  .chat-intro h2 { font-size: 25px; margin: 4px 0; }
+  .chat-toolbar { margin-bottom: 6px; padding-bottom: 6px; }
+  .composer-footer small { display: none; }
+}
+@media (max-width: 950px) {
+  .library-file-row > .row { justify-content: flex-start; }
+  .course-file > .grow { flex: 1 1 calc(100% - 40px); }
+  .course-file { gap: 8px; }
+  .course-file:has(input) .course-file-actions { margin-left: 30px; }
+  .course-module-head .grow { flex: 1 1 14em; }
+  .course-outline,.library-groups { max-height: min(36dvh, 235px); }
+}
+@media (max-width: 720px), (max-height: 620px) {
+  #eyebrow, aside nav:before { display: none; }
+  aside { padding-block: 10px; gap: 8px; }
+  aside nav { gap: 2px; }
+  aside nav button { min-height: 34px; padding-block: 6px; }
+  aside nav button:last-child { margin-top: 0; }
+  .sidebar-bottom { padding-top: 6px; }
+  main { padding: 12px; }
+  header { gap: 6px; margin-bottom: 10px; padding-bottom: 9px; }
+  #title { font-size: 21px; margin: 0; }
+  .header-actions { gap: 6px; }
+  .header-actions button { padding: 6px 9px; min-height: 32px; }
+  #notice:not(:empty) { position: static; margin-bottom: 6px; padding: 5px 9px; font-size: 13px; }
+  .chat-layout .composer { display: flex; align-items: flex-end; gap: 6px; padding: 6px; }
+  .chat-layout .composer textarea { flex: 1; min-width: 0; min-height: 42px; max-height: 18dvh; padding: 6px; }
+  .composer-footer { gap: 4px; }
+  .composer-footer button { padding: 8px 10px; }
+  .bubble { padding: 12px; max-width: 100%; }
+  .chat-layout .task-activity summary { padding: 2px 0; }
+}
+@media (max-width: 720px) {
+  aside { width: 74px; padding-inline: 3px; }
+  main { margin-left: 74px; }
+  .brand { justify-content: center; }
+  .brand > div, .sidebar-bottom { display: none; }
+  aside nav button { justify-content: center; flex-direction: column; gap: 0; padding-inline: 2px; }
+  aside nav button span:first-child { width: auto; }
+  aside nav button .label { display: block; width: auto; font-size: 12px; letter-spacing: 0; }
+  .course-download-chapter .file-disclosure-header, .library-section-bucket .file-disclosure-header {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start;
+  }
+  .file-disclosure-header::before { margin-top: 6px; }
+  .file-disclosure-header > button { grid-column: 2; justify-self: start; }
+  .file-guide-toolbar { gap: 6px; }
+  .library-import select, .course-downloads .course-content-toolbar select {
+    flex: 1 1 12em; max-width: 100%;
+  }
+  .task-board-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .task-board-controls .search { grid-column: 1 / -1; min-width: 0; }
+  .course-list-toolbar .search, .course-content-toolbar .search { flex-basis: 100%; min-width: 0; }
+  .course-detail-hero { min-height: 140px; }
+  .course-detail-copy { padding: 16px; }
+  .course-detail-copy h2 { font-size: 20px; }
+  .hero { padding: 18px; }
+  .panel, .board-lane, .course-module { padding: 14px; }
+  .agent-dialog { padding: 14px; }
+  .agent-dialog .row:first-child { top: -14px; }
+}
+@media (max-height: 500px) {
+  .brand, .sidebar-bottom { display: none; }
+  aside { padding-block: 4px; }
+  aside nav button { min-height: 29px; padding-block: 4px; }
+  aside nav button span:first-child { display: none; }
+  main { padding-block: 6px; }
+  header { padding-bottom: 4px; margin-bottom: 5px; }
+  .chat-toolbar { gap: 5px; padding-bottom: 4px; margin-bottom: 4px; }
+  .chat-toolbar button, .chat-toolbar select { min-height: 30px; padding: 4px 7px; }
+  .chat-layout .composer { margin-top: 4px; padding: 4px; }
+  .chat-layout .composer textarea { max-height: 14dvh; }
+  .chat-layout .chat-intro { padding: 4px; }
+  .chat-intro > .logo, .chat-intro > .muted { display: none; }
+  .chat-intro .prompts { margin: 0; }
+  .chat-intro h2 { margin: 0 0 6px; font-size: 19px; }
+  .prompts { gap: 5px; }
+  .prompts button { padding: 5px 8px; }
+  .chat-layout:has(.task-activity[open]) .task-activity,
+  main:has(.chat-layout) #notice:not(:empty) { max-height: 18dvh; overflow: auto; }
+}
+@media (max-height: 385px) {
+  .chat-intro h2 { display: none; }
+  .chat-layout .composer textarea { line-height: 1.4; max-height: 42px; }
+  .chat-layout .task-activity { max-height: 18dvh; overflow-y: auto; }
+  main:has(.chat-layout) #notice:not(:empty) { max-height: 34px; }
+  .header-actions #demo:not(:empty) { padding: 2px 4px; }
+}
+@media (max-width: 530px) {
+  .header-actions button { padding: 5px 7px; font-size: 12px; }
+  .chat-toolbar .agent-settings-trigger > button { font-size: 0; }
+  .chat-toolbar .agent-settings-trigger > button::after { content: '助手设置 ⚙'; font-size: 13px; }
+  .chat-layout .chat-toolbar { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px; }
+  .chat-toolbar select, .chat-toolbar button { font-size: 13px; padding-inline: 6px; }
+  .task-form input:first-child { flex-basis: 100%; }
+  .task-form input[type=date] { min-width: 0; flex: 1 1 8rem; }
+  .board-lane .list-row { padding: 12px; gap: 8px; }
+  .task-note-paper { grid-template-columns: 60px minmax(0, 1fr); padding-inline: 10px; gap: 9px; }
+  .task-note .task-actions { margin-inline: 10px; }
+  .course-download-group > .course-file, .library-activity-bucket .library-file-row { margin-inline: 8px; }
+  .course-download-toolbar strong { width: 100%; }
+  .course-module-head .grow { flex-basis: 100%; }
+  .course-module-head { gap: 4px; }
+  .theme-choice { width: 100%; }
+  .home-footer { letter-spacing: 0; }
+}

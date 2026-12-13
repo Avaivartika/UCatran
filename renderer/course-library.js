@@ -120,7 +120,17 @@ async function browse(c,{files:showFiles=false,refresh=false,listOffset=window.s
   for(const {m,s}of matched.slice(0,shown))content.append(moduleCard(m,s));
   if(matched.length>shown)content.append(btn(`显示更多（余 ${matched.length-shown} 项）`,()=>{shown+=30;draw()},'ghost'));
   if(!matched.length)content.append(empty(searching?'没有匹配的课程内容':'此章节没有匹配内容','可更换关键词或内容类型。'));
-  if(!searching){const row=el('div','course-section-pager');if(selected>0)row.append(btn('← 上一章节',()=>{selected--;shown=30;draw()},'ghost'));if(selected<sections.length-1)row.append(btn('下一章节 →',()=>{selected++;shown=30;draw()},'ghost'));content.append(row)}
+  if(!searching){
+   const row=el('div','course-section-pager');
+   const changeChapter=step=>{
+    selected+=step;shown=30;draw();
+    outline.querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'});
+    content.scrollIntoView({block:'start'});
+   };
+   if(selected>0)row.append(btn('← 上一章节',()=>changeChapter(-1),'ghost'));
+   if(selected<sections.length-1)row.append(btn('下一章节 →',()=>changeChapter(1),'ghost'));
+   content.append(row);
+  }
  }
  courseDownloadView={
   changed(event){
