@@ -5,6 +5,50 @@ const {PassThrough}=require('node:stream');
 const {createConnectorWorker,moodleProxy}=require('../desktop/connector-worker.cjs');
 const {createMoodleSync}=require('../desktop/moodle-sync.cjs');
 const {createUpdates}=require('../desktop/updates.cjs');
+const {createFileGuides}=require('../desktop/file-guides.cjs');
+
+test('updater recovers network errors on its own session and stops on integrity errors',async()=>{
+ const updater=new EventEmitter(),routes=[];
+ updater.netSession={setProxy:async({mode})=>routes.push(mode),closeAllConnections:async()=>{}};
+ let checks=0,downloads=0,installs=0;
+ updater.checkForUpdates=async()=>{
+  if(!checks++)throw Error('net::ERR_TUNNEL_CONNECTION_FAILED');
+  return {isUpdateAvailable:true,updateInfo:{version:'0.10.8'}};
+ };
+ updater.downloadUpdate=async()=>{
+  if(!downloads++)throw Error('net::ERR_CONNECTION_RESET');
+  if(downloads===2)throw Error('sha512 checksum mismatch');
+ };
+ updater.quitAndInstall=()=>installs++;
+ const updates=createUpdates({version:'0.10.7',updater,changed:()=>{},canRestart:()=>true});
+ assert.equal((await updates.check()).phase,'available');
+ assert.match((await updates.update()).error,/校验/);
+ assert.deepEqual(routes,['direct','system']);
+ assert.equal(installs,0);
+ assert.equal(downloads,2);
+});
+
+test('group explanations use only the authorized metadata and cache each file revision',async()=>{
+ const state={config:{baseUrl:'https://example.org',model:'fixture',shareData:false}};
+ let calls=0;
+ const service=createFileGuides({getState:()=>state,save:()=>{},getKey:()=>'',getFetch:()=>fetch,generate:async request=>{
+  calls++;
+  assert.equal(request.toolsEnabled,false);
+  assert.doesNotMatch(JSON.stringify(request.messages),/credential|private chat|private path/);
+  return {text:'{"1":"用于课前了解建筑模型的主要指标。"}'};
+ }});
+ const groups=[{course:'建筑',section:'第一讲',activity:'指标',description:'https://example.org/?token=credential',
+  files:[{name:'demo.pdf',version:'v1',path:'private path'}],notes:'private chat'}];
+ await assert.rejects(()=>service.request({groups}),/允许/);
+ assert.equal(calls,0);
+ state.config.shareData=true;
+ const [first,second]=await Promise.all([service.request({groups}),service.request({groups})]);
+ assert.equal(first[0].text,second[0].text);
+ assert.equal(calls,1);
+ groups[0].files[0].version='v2';
+ await service.request({groups});
+ assert.equal(calls,2);
+});
 
 test('connector times out the active call and runs the queued call in a fresh worker',async()=>{
  const workers=[];

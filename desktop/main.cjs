@@ -13,6 +13,7 @@ const {taskPage,taskDetailPage}=require('./task-index.cjs');
 const {createConnectorWorker,moodleProxy}=require('./connector-worker.cjs');
 const {createMoodleSync}=require('./moodle-sync.cjs');
 const {createUpdates}=require('./updates.cjs');
+const {createFileGuides}=require('./file-guides.cjs');
 const windowsAppId='local.uclstudy.desktop';
 const brandIcon=path.join(__dirname,'../renderer/assets/brand/ucatran.png');
 const root=path.resolve(__dirname,'..');let petWin,petStatus='陪你读书',positionTimer,petDrag=null;let win,controller,chatBusy=false,accountBusy=false,libraryBusy=false,updates;
@@ -128,7 +129,7 @@ function clearMoodleCache(){
   const target=path.join(base,name);
   if(fs.existsSync(target)&&inside(base,fs.realpathSync(target)))fs.rmSync(target,{recursive:name!=='task-inventory.json',force:true});
  }
- state.cache={};state.taskBriefs={};save();
+ state.cache={};state.taskBriefs={};state.fileGuides={};save();
 }
 function demo(method,args){const due=Math.floor(Date.now()/1000)+3*86400;const course={id:101,name:'示例 · Machine Learning',shortname:'DEMO001',image:'assets/sunlit-lawn.png',lastAccess:1,summary:'示例课程：按章节浏览课程说明、学习活动和资料。',url:'https://moodle.ucl.ac.uk'};if(method==='local_status'||method==='status')return {connected:true,name:'演示同学',site:'示例数据'};if(method==='courses')return [course];if(method==='deadlines')return [{id:'demo-task',courseId:101,type:'assign',category:'deadline',dateLabel:'提交截止',name:'示例 · Coursework 1',course:course.name,image:course.image,description:'提交一份研究报告，说明方法与结论。',completionKnown:false,timestamp:due,url:course.url}];if(method==='tasks')return {tasks:demo('deadlines',args),coverage:[{courseId:101,course:course.name,ok:true,tasks:1,warnings:[]}],warnings:[]};if(method==='task_details')return {...demo('deadlines',args)[0],content:[{tag:'h3',children:[{text:'报告要求'}]},{tag:'ul',children:[{tag:'li',children:[{text:'解释研究方法'}]},{tag:'li',children:[{text:'总结主要结论'}]}]}],materials:[],links:[],revision:'demo-r1'};if(method==='task_context')return {task:{...demo('deadlines',args)[0],revision:'demo-r1'},requirements:'报告要求：解释研究方法，总结主要结论。',sources:[],warnings:[],selectedIds:[]};if(method==='browse')return {id:course.id,course:course.name,shortname:course.shortname,image:course.image,url:course.url,sections:[{id:1,number:0,name:'Week 1 · 示例',content:[{tag:'p',children:[{text:'本周学习目标'},{tag:'strong',children:[{text:'：理解基础概念'}]}]},{tag:'ul',children:[{tag:'li',children:[{text:'阅读导学内容'}]},{tag:'li',children:[{text:'完成练习'}]}]}],items:[{id:10,name:'Introduction to learning',type:'page',description:'示例课程资料，不是真实 UCL 内容。',url:course.url,files:[]}]},{id:2,number:1,name:'Week 2 · 课程资料',items:[{id:20,name:'Lecture materials',type:'folder',description:'第二周讲义与练习',url:course.url,files:[{name:'Lecture 2.pdf',size:321000,url:'https://moodle.ucl.ac.uk/pluginfile.php/demo/lecture.pdf'},{name:'Exercises.txt',size:300,url:'https://moodle.ucl.ac.uk/pluginfile.php/demo/exercises.txt'}]}]}]};throw Error('演示模式不执行登录或下载');}
 async function resolveMoodleProxy(){
@@ -160,13 +161,16 @@ async function callTool(name,args={}){
  if(!['courses','deadlines','browse','read_document','search_library'].includes(name))throw Error('工具未授权');
  return rpc(name,args);
 }
-const taskService=createTaskService({getState:()=>state,save,rpc,stopWorker,getWindow:()=>win,dialog,getKey:()=>state.config.authMode==='codex-local'?accessToken():key(),getFetch:()=>createModelFetch(win.webContents.session),emit,isChatBusy:()=>chatBusy,connectorHome});
+const modelServices={getState:()=>state,save,getKey:()=>state.config.authMode==='codex-local'?accessToken():key(),getFetch:()=>createModelFetch(win.webContents.session)};
+const taskService=createTaskService({...modelServices,rpc,stopWorker,getWindow:()=>win,dialog,emit,isChatBusy:()=>chatBusy,connectorHome});
+const fileGuides=createFileGuides(modelServices);
 async function action(method,args={}){
  if(method==='updateStatus')return updates.status();
  if(method==='checkUpdates')return updates.check();
  if(method==='installUpdate')return updates.update();
  if(method==='moodleOnline'){autoSync(true);return true}
- if(accountBusy&&['taskDetails','summarizeTask','exportTask','courseImage','browse','download','downloadResources','organizeLibrary','chat'].includes(method))throw Error('请等 Moodle 登录操作结束后再读取课程');
+ if(accountBusy&&['taskDetails','summarizeTask','exportTask','courseImage','browse','download','downloadResources','organizeLibrary','chat','fileGuides'].includes(method))throw Error('请等 Moodle 登录操作结束后再读取课程');
+ if(method==='fileGuides')return fileGuides.request(args);
  if(taskService.handles(method))return taskService.handle(method,args);
  if(taskService.busy&&['browse','download','searchLibrary','organizeLibrary','chat','testConnection'].includes(method))throw Error('正在处理任务资料，请完成或停止后重试');
  if(method==='chats')return [...state.savedChats.filter(c=>c.id!==state.chatId),snapshotChat()].map(({id,title,updatedAt})=>({id,title,updatedAt,current:id===state.chatId})).sort((a,b)=>b.updatedAt-a.updatedAt);
@@ -194,7 +198,7 @@ async function action(method,args={}){
   const options=agentOptions(args);
   const metadata=state.config.authMode==='codex-local'?codexModels().find(m=>m.id===model):undefined;
   if(options.reasoning!=='auto'&&metadata?.reasoningLevels.length&&!metadata.reasoningLevels.includes(options.reasoning))throw Error('该模型不支持所选推理强度');
-  if(state.config.model!==model)delete state.agentSession;
+  if(state.config.model!==model){fileGuides.reset();delete state.agentSession}
   state.config={...state.config,model,...options,modelContextWindow:metadata?.contextWindow||options.modelContextWindow};save();return visibleState().config;
  }
  if(method==='state')return visibleState();
@@ -210,6 +214,7 @@ async function action(method,args={}){
  if(method==='login'||method==='logout'){
   if(accountBusy||chatBusy||taskService.busy||libraryBusy)throw Error('请先完成正在运行的任务，再切换 Moodle 登录');
   accountBusy=true;
+  fileGuides.reset();
   const previous=savedMoodle();
   moodleSync.invalidate();background.stop();artwork.stop();stopWorker();
   let reset=false;
@@ -263,6 +268,7 @@ async function action(method,args={}){
  if(method==='importCodex'){
   if(chatBusy)throw Error('请先停止当前对话');
   const imported=importCodex();
+  fileGuides.reset();
   if(imported.apiKey){if(!safeStorage.isEncryptionAvailable())throw Error('系统密钥加密不可用，未导入');fs.writeFileSync(path.join(home,'model-key'),safeStorage.encryptString(imported.apiKey),{mode:0o600})}
   else fs.rmSync(path.join(home,'model-key'),{force:true});
   const sameService=['baseUrl','protocol','authMode'].every(k=>state.config[k]===imported.config[k]);
@@ -277,6 +283,7 @@ async function action(method,args={}){
   if(authMode==='codex-local'&&(state.config.authMode!=='codex-local'||baseUrl!==CODEX_URL||args.apiKey))throw Error('请使用一键接入 Codex 导入登录信息');
   if(args.apiKey){if(!safeStorage.isEncryptionAvailable())throw Error('系统密钥加密不可用，未保存 API key');fs.writeFileSync(path.join(home,'model-key'),safeStorage.encryptString(String(args.apiKey)),{mode:0o600})}
   if(args.clearKey)fs.rmSync(path.join(home,'model-key'),{force:true});
+  fileGuides.reset();
   state.config={...agentOptions(state.config),baseUrl,model,protocol,authMode,shareData:args.shareData===true};delete state.agentSession;save();return visibleState().config;
  }
  if(method==='cancel'){controller?.abort();stopWorker();return true}

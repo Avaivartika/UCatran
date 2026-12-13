@@ -47,7 +47,7 @@ def run(method, args):
     course_file, course_cache=None,None
     if method == 'browse':
         course_file,course_cache=course_snapshot(str(args['course']),args.get('rich'))
-        if course_cache and course_cache.get('fileCatalog') == 1 and time.time()-course_cache['cachedAt']<300 and not args.get('refresh'):
+        if course_cache and course_cache.get('fileCatalog') == 2 and time.time()-course_cache['cachedAt']<300 and not args.get('refresh'):
             return course_cache
     mo = None
     try:
@@ -79,7 +79,7 @@ def run(method, args):
                 section={'id':sec['id'],'number':sec.get('section',len(sections)),'name':sec.get('name'),'summary':clean(sec.get('summary'))[:6000],'items':items,'files':section_files.get(sec['id'],[])}
                 if args.get('rich'): section['content']=rich_content(sec.get('summary'),s.base_url)
                 sections.append(section)
-            data={'id':c['id'],'course':c['fullname'],'shortname':c['shortname'],'url':f"{s.base_url}/course/view.php?id={c['id']}",'image':course_image_url(c,s.base_url),'sections':sections,'cachedAt':time.time(),'fileCatalog':1,'fileWarnings':warnings}
+            data={'id':c['id'],'course':c['fullname'],'shortname':c['shortname'],'url':f"{s.base_url}/course/view.php?id={c['id']}",'image':course_image_url(c,s.base_url),'sections':sections,'cachedAt':time.time(),'fileCatalog':2,'fileWarnings':warnings}
             if course_file:
                 try: atomic_json(course_file,data)
                 except OSError: pass

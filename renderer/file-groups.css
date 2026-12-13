@@ -1,0 +1,45 @@
+.file-overview{font-size:14px;font-weight:550;margin:10px 0 4px}
+.file-categories,.file-result-bar,.file-fold-controls,.file-guide-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.file-categories{margin:16px 0 10px}
+.file-categories button{font-size:13px;padding:7px 12px;border-radius:8px}
+.file-categories button[aria-pressed=true]{background:var(--accent);color:white;border-color:var(--accent)}
+.file-fold-controls[hidden],.file-guide-toolbar[hidden],.file-guide-text[hidden]{display:none}
+.file-result-bar,.file-guide-toolbar{justify-content:space-between}
+.file-guide-toolbar{margin:12px 0 6px;gap:12px}
+.file-guide-toolbar .course-file-metadata{flex:1;font-size:13px}
+.course-download-toolbar{position:sticky;top:35px;z-index:3;box-shadow:0 3px 12px #1b29120a}
+.course-download-chapter,.library-section-bucket{padding:0;overflow:hidden;margin:0 0 12px}
+.file-disclosure-header,.library-section-bucket .file-disclosure-header{
+ display:flex;align-items:center;gap:12px;padding:15px 16px;cursor:pointer;
+ list-style:none;line-height:1.5;color:var(--ink);font-size:15px;font-weight:500;
+}
+.file-disclosure-header:hover{background:color-mix(in srgb,var(--accent) 5%,transparent)}
+.file-disclosure-header:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.file-disclosure-header::before{
+ content:'';height:7px;width:7px;flex:none;border-right:2px solid currentColor;
+ border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .14s ease;
+}
+details[open]>.file-disclosure-header::before{transform:rotate(45deg)}
+.file-disclosure-heading{flex:1;min-width:0;overflow-wrap:anywhere}
+.file-disclosure-heading strong,.file-disclosure-heading small{display:block}
+.file-disclosure-heading strong{font-weight:620}
+.file-disclosure-heading small{margin-top:4px;color:var(--muted);font-weight:400;line-height:1.55}
+.course-download-group,.library-activity-bucket{padding:0;margin:0 14px 12px;border-radius:9px;border:1px solid var(--line);background:color-mix(in srgb,var(--paper) 65%,white)}
+.course-download-group>.file-disclosure-header,.library-activity-bucket>.file-disclosure-header{padding:12px 14px;font-size:14px}
+.file-guide-text{display:block;margin-top:8px;font-size:13px;font-weight:400;line-height:1.75;color:var(--ink)}
+.file-guide-mark{font-size:11px;font-weight:650;color:var(--accent);margin-right:7px;letter-spacing:.04em}
+.course-download-group>.course-file,.library-activity-bucket .library-file-row{margin:0 14px;border-top:1px solid var(--line);border-bottom:0}
+.course-file strong{font-size:14px}
+.course-file small,.library-file-row .course-file-metadata{font-size:12px;line-height:1.65}
+.course-file .course-file-actions{max-width:43%}
+.course-file .course-file-metadata{color:var(--muted)}
+.course-file .course-file-error{color:#833832}
+.library-section-bucket .file-disclosure-header{overflow-wrap:anywhere}
+@media(max-width:1000px){
+ .course-download-chapter .file-disclosure-header,.library-section-bucket .file-disclosure-header{padding:12px 10px;gap:9px}
+ .course-download-group,.library-activity-bucket{margin:0 8px 8px}
+ .course-file .course-file-actions{max-width:100%}
+ .course-download-toolbar{top:35px}
+ .course-download-toolbar strong{width:100%}
+ .course-download-toolbar button{padding:7px 10px}
+}

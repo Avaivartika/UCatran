@@ -3,12 +3,13 @@ import os
 import sys
 import tempfile
 import unittest
+import ssl
 from pathlib import Path
 from unittest.mock import patch
 
 import httpx
 from moodle_mcp.config import Settings
-from moodle_mcp.moodle import Moodle, MoodleError, LoginRequired, MoodleTransportError
+from moodle_mcp.moodle import Moodle, MoodleError, LoginRequired, MoodleTransportError, verified_context
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 from course_catalog import image_data
@@ -45,6 +46,41 @@ class NetworkResilienceTests(unittest.TestCase):
         with self.assertRaises(LoginRequired) as result:
             expired.site_info()
         self.assertNotIn('test-token',str(result.exception))
+
+    def test_proxy_tls_interruption_switches_verified_route_only_for_reads(self):
+        context = verified_context()
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode,ssl.CERT_REQUIRED)
+        def interrupted(req):
+            raise httpx.ConnectError('[SSL: UNEXPECTED_EOF_WHILE_READING] EOF')
+        moodle = self.client(interrupted)
+        moodle.settings.proxy = moodle._route = 'http://127.0.0.1:1122'
+        recovered = httpx.Client(transport=httpx.MockTransport(lambda req:httpx.Response(200,json={'userid':1})))
+        self.addCleanup(recovered.close)
+        with patch.object(moodle,'_new_client',return_value=recovered) as opened, patch('moodle_mcp.moodle.time.sleep'):
+            with self.assertRaisesRegex(MoodleTransportError,'断开'):
+                moodle.call('mod_assign_save_submission')
+            opened.assert_not_called()
+            self.assertEqual(moodle.site_info()['userid'],1)
+            opened.assert_called_once_with('DIRECT')
+
+    def test_truncated_stream_restarts_from_zero_without_a_partial_file(self):
+        class BrokenStream(httpx.SyncByteStream):
+            def __iter__(self):
+                yield b'partial'
+                raise httpx.ReadError('TLS stream interrupted')
+        calls=[]
+        def handler(request):
+            calls.append(request)
+            if len(calls)==1:
+                return httpx.Response(200,stream=BrokenStream())
+            return httpx.Response(200,content=b'complete')
+        with tempfile.TemporaryDirectory() as folder, patch('moodle_mcp.moodle.time.sleep'):
+            moodle=self.client(handler)
+            dest=Path(folder)/'sample.txt'
+            self.assertEqual(moodle.download(moodle.settings.base_url+'/pluginfile.php/1/sample.txt',dest),8)
+            self.assertEqual(dest.read_bytes(),b'complete')
+            self.assertEqual(list(dest.parent.iterdir()),[dest])
 
     def test_expired_cover_remains_available_when_image_request_fails(self):
         with tempfile.TemporaryDirectory() as folder:

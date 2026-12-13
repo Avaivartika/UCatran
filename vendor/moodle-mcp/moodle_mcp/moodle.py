@@ -8,14 +8,17 @@ PHP's bracket notation (`courseids[0]=5`), which `_flatten` handles.
 from __future__ import annotations
 
 import os
+import ssl
 import tempfile
 import time
+from functools import lru_cache
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
+import certifi
 
 from .config import Settings
 
@@ -44,6 +47,14 @@ class MoodleTransportError(MoodleError):
 
 _AUTH_ERRORS = {"invalidtoken", "invalidlogin"}
 _RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
+
+
+@lru_cache(maxsize=1)
+def verified_context():
+    context = ssl.create_default_context(cafile=certifi.where())
+    if os.name == 'nt':
+        context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+    return context
 
 
 def response_status(response):
@@ -96,25 +107,56 @@ class Moodle:
         self._token = token if token is not None else self._load_token()
         if settings.proxy == 'UNSUPPORTED':
             raise MoodleTransportError('当前系统代理类型无法用于 Moodle 连接。')
-        self._client = httpx.Client(
+        self._route = settings.proxy
+        self._client = self._new_client(self._route)
+        self._site = None
+
+    def _new_client(self, route):
+        return httpx.Client(
             timeout=httpx.Timeout(25, connect=6),
-            proxy=None if settings.proxy in (None, 'DIRECT') else settings.proxy,
-            trust_env=settings.proxy is None,
+            proxy=None if route in (None, 'DIRECT') else route,
+            trust_env=route is None,
+            verify=verified_context(),
             follow_redirects=False, headers={"User-Agent": "moodle-mcp/0.1"},
         )
-        self._site = None
+
+    def _retry_route(self):
+        # A failed local proxy handshake can be retried directly with full TLS verification.
+        proxy = self.settings.proxy
+        if proxy in (None, 'DIRECT') or urlparse(proxy).hostname not in ('localhost', '127.0.0.1', '::1'):
+            return
+        route = 'DIRECT' if self._route == proxy else proxy
+        new_client = self._new_client(route)
+        self._client.close()
+        self._client = new_client
+        self._route = route
 
     def _network_error(self, error):
         detail = str(error).lower()
-        if 'certificate' in detail or 'ssl' in detail:
-            return MoodleTransportError('Moodle TLS 证书验证失败，请检查系统时间、证书与代理。')
-        if isinstance(error, httpx.ProxyError) or (isinstance(error, httpx.ConnectError) and self.settings.proxy not in (None, 'DIRECT')):
-            return MoodleTransportError('Moodle 代理连接失败，请检查系统代理是否正在运行。')
+        if 'certificate' in detail or 'cert_verify' in detail:
+            return MoodleTransportError('Moodle TLS 证书验证失败，请检查系统时间、证书与代理。', retry=True)
+        if 'ssl' in detail or 'tls' in detail:
+            return MoodleTransportError('Moodle 安全连接在传输中断开。', retry=True)
+        if isinstance(error, httpx.ProxyError) or (isinstance(error, httpx.ConnectError) and self._route not in (None, 'DIRECT')):
+            return MoodleTransportError('Moodle 代理连接失败，请检查系统代理是否正在运行。', retry=True)
         if isinstance(error, httpx.TimeoutException):
             return MoodleTransportError('Moodle 网络请求超时。', retry=True)
         if 'getaddrinfo' in detail or 'name resolution' in detail:
             return MoodleTransportError('无法解析 Moodle 地址，请检查 DNS。', retry=True)
         return MoodleTransportError('与 Moodle 的连接中断，请检查网络。', retry=isinstance(error, (httpx.NetworkError, httpx.RemoteProtocolError)))
+
+    def _request(self, operation, read_only=True):
+        for attempt in range(3):
+            try:
+                return operation()
+            except (httpx.RequestError, MoodleTransportError) as error:
+                network = isinstance(error, httpx.RequestError)
+                problem = self._network_error(error) if network else error
+                if not read_only or attempt >= 2 or not problem.retry or (problem.retry_after or 0) > 2:
+                    raise problem from None
+                if network:
+                    self._retry_route()
+                time.sleep(max(.4 * (attempt+1), problem.retry_after or 0))
 
     # --- token storage ---
     def _load_token(self) -> str:
@@ -144,22 +186,14 @@ class Moodle:
         params.update(_flatten(args))
         # Retry transport failures only for the connector's read operations.
         read_only = '_get_' in wsfunction or wsfunction.startswith('core_webservice_get_')
-        for attempt in range(2):
+        def request():
+            resp = self._client.post(self.settings.ws_endpoint, data=params)
+            response_status(resp)
             try:
-                try:
-                    resp = self._client.post(self.settings.ws_endpoint, data=params)
-                except httpx.RequestError as error:
-                    raise self._network_error(error) from None
-                response_status(resp)
-                try:
-                    payload = resp.json()
-                except ValueError:
-                    raise MoodleTransportError('Moodle 返回了网页而非数据，请检查学校服务或网络登录页。') from None
-                break
-            except MoodleTransportError as error:
-                if attempt or not read_only or not error.retry or (error.retry_after or 0) > 2:
-                    raise
-                time.sleep(max(.4, error.retry_after or 0))
+                return resp.json()
+            except ValueError:
+                raise MoodleTransportError('Moodle 返回了网页而非数据，请检查学校服务或网络登录页。') from None
+        payload = self._request(request, read_only)
         if isinstance(payload, dict) and payload.get("exception"):
             code = payload.get("errorcode", "")
             msg = str(payload.get("message", "Moodle error")).replace(self._token, '[redacted]')[:350]
@@ -229,6 +263,9 @@ class Moodle:
 
     def download(self, url: str, dest, max_bytes: int = 250 * 1024 * 1024) -> int:
         """Stream a Moodle file to `dest`; returns bytes written."""
+        return self._request(lambda: self._download_once(url, dest, max_bytes))
+
+    def _download_once(self, url, dest, max_bytes):
         from pathlib import Path
         dest = Path(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -264,8 +301,6 @@ class Moodle:
             return written
         except FileExistsError:
             raise MoodleError('目标文件已存在，请重新打开资料列表。') from None
-        except httpx.RequestError as error:
-            raise self._network_error(error) from None
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)

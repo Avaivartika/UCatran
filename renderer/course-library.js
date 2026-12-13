@@ -146,19 +146,27 @@ function library(){
  const form=el('form','row library-search'),query=el('input','search'),submit=el('button','primary','全文检索');query.placeholder='检索当前分类的正文或文件名';query.setAttribute('aria-label','搜索资料');form.append(query,submit);
  const controls=el('div','library-list-controls'),type=el('select'),order=el('select');type.setAttribute('aria-label','资料类型');order.setAttribute('aria-label','资料排序');for(const [id,name]of [['all','全部文件'],['pdf','PDF'],['text','文本与笔记'],['slides','演示文稿'],['other','其他文件']]){const o=el('option','',name);o.value=id;type.append(o)}for(const [id,name]of [['recent','最近下载'],['name','文件名称']]){const o=el('option','',name);o.value=id;order.append(o)}controls.append(type,order,organize);
  const scopeHeading=el('h3','library-scope-title'),status=el('p','hint'),results=el('div','library-results');body.append(scopeHeading,form,controls,status,results);
+ const foldControls=fileFoldControls(results);
+ controls.prepend(foldControls);
+ let guideView;
  const groupMap=new Map();for(const f of state.library){const key=f.course==='待归档'?'@unfiled':f.scope||'';if(!groupMap.has(key))groupMap.set(key,{name:f.course||'待归档',count:0});groupMap.get(key).count++}
- if(libraryScope&&!groupMap.has(libraryScope))libraryScope='';let shown=50,searchVersion=0;
+ if(libraryScope&&!groupMap.has(libraryScope))libraryScope='';let searchVersion=0;
+ courseSelect.value=/^Moodle\/(\d+) · /.exec(libraryScope)?.[1]||'';
  function selectedFiles(){return state.library.filter(f=>!libraryScope||(f.course==='待归档'?'@unfiled':f.scope)===libraryScope)}
  function accepted(name){const ext=name.split('.').pop().toLowerCase();return type.value==='all'||type.value==='pdf'&&ext==='pdf'||type.value==='text'&&['txt','md','csv'].includes(ext)||type.value==='slides'&&['ppt','pptx','key'].includes(ext)||type.value==='other'&&!['pdf','txt','md','csv','ppt','pptx','key'].includes(ext)}
- function drawGroups(){groups.replaceChildren();for(const [key,label,count]of [['','全部资料',state.library.length],...[...groupMap].sort((a,b)=>a[1].name.localeCompare(b[1].name,'zh-CN')).map(([key,g])=>[key,g.name.replace(/^\d+ · /,''),g.count])]){const b=btn('',async()=>{libraryScope=key;const courseId=/^Moodle\/(\d+) · /.exec(key)?.[1];courseSelect.value=courseId||'';shown=50;drawGroups();if(query.value.trim())await search();else drawFiles()},'library-group');b.setAttribute('aria-current',String(libraryScope===key));b.append(el('span','',label),el('small','',String(count)));groups.append(b)}}
+ function drawGroups(){groups.replaceChildren();for(const [key,label,count]of [['','全部资料',state.library.length],...[...groupMap].sort((a,b)=>a[1].name.localeCompare(b[1].name,'zh-CN')).map(([key,g])=>[key,g.name.replace(/^\d+ · /,''),g.count])]){const b=btn('',async()=>{libraryScope=key;const courseId=/^Moodle\/(\d+) · /.exec(key)?.[1];courseSelect.value=courseId||'';drawGroups();if(query.value.trim())await search();else drawFiles()},'library-group');b.setAttribute('aria-current',String(libraryScope===key));b.append(el('span','',label),el('small','',String(count)));groups.append(b)}}
  function drawFiles(){
   ++searchVersion;results.replaceChildren();
   const files=selectedFiles().filter(f=>accepted(f.name));
   files.sort((a,b)=>order.value==='name'?a.name.localeCompare(b.name,'zh-CN',{numeric:true}):(b.downloadedAt||b.modified/1000)-(a.downloadedAt||a.modified/1000));
   scopeHeading.textContent=libraryScope?(groupMap.get(libraryScope)?.name||'当前分类').replace(/^\d+ · /,''):'全部资料';
   status.textContent=`${files.length} 份资料 · ${readableBytes(files.reduce((n,f)=>n+f.size,0))}`;
+  foldControls.hidden=false;
+  guideView?.toolbar.remove();
+  guideView=groupGuideController(results);
+  results.before(guideView.toolbar);
   const courseGroups=new Map();
-  for(const file of files.slice(0,shown)){
+  for(const file of files){
    const key=file.scope||file.course;
    if(!courseGroups.has(key))courseGroups.set(key,{title:file.course?.replace(/^\d+ · /,'')||'待归档',sections:new Map()});
    const sections=courseGroups.get(key).sections;
@@ -169,15 +177,21 @@ function library(){
    if(!groups.has(activityKey))groups.set(activityKey,{activity,files:[]});
    groups.get(activityKey).files.push(file);
   }
-  for(const {title,sections} of courseGroups.values()){
+  for(const [scope,{title,sections}] of courseGroups){
    const course=el('section','library-course-bucket');
    if(!libraryScope)course.append(el('h4','',title));
-   for(const {name,groups} of [...sections.values()].sort((a,b)=>(a.number??Infinity)-(b.number??Infinity))){
-    const chapter=el('details','library-section-bucket');chapter.open=true;
-    chapter.append(el('summary','',name+' · '+[...groups.values()].reduce((n,group)=>n+group.files.length,0)+' 份'));
-    for(const {activity,files:group} of groups.values()){
-     const container=el('div','library-activity-bucket');
-     if(activity)container.append(el('h5','',activity));
+   let chapterIndex=0;
+   for(const [sectionId,{name,groups}] of [...sections].sort((a,b)=>(a[1].number??Infinity)-(b[1].number??Infinity))){
+    const chapterFiles=[...groups.values()].flatMap(group=>group.files);
+    const chapter=fileDisclosure({key:JSON.stringify(['library',scope,sectionId]),title:name,kind:'library-section-bucket',
+     subtitle:groups.size+' 组 · '+fileGroupStats(chapterFiles,false),initial:files.length<=12||chapterIndex++===0});
+    for(const [activityId,{activity,files:group}] of groups){
+     const key=JSON.stringify(['library',scope,sectionId,activityId]);
+     const info={key,course:title,section:name,activity:group[0].activity,folder:group[0].sourceFolder,
+      files:group,automatic:group.every(f=>!!f.resourceId)};
+     const {details:container,heading}=fileDisclosure({key,title:activity||'本地文件',kind:'library-activity-bucket',
+      subtitle:fileCategory(info)+' · '+fileGroupStats(group,false),initial:group.length<=5});
+     guideView.attach(info,heading);
      for(const f of group){
       const row=el('article','library-file-row'),label=el('div','grow'),actions=el('div','row');
       label.append(el('strong','',f.name));
@@ -187,15 +201,16 @@ function library(){
       actions.append(btn('归类',()=>classifyLibraryFile(f),'ghost small'),btn('在文件夹中显示',()=>api('openFile',{path:f.path}),'ghost small'));
       row.append(label,actions);container.append(row);
      }
-     chapter.append(container);
+     chapter.details.append(container);
     }
-    course.append(chapter);
+    course.append(chapter.details);
    }
    results.append(course);
   }
-  if(!files.length)results.append(empty('这个分类还没有资料','从课程下载文件，或选择所属课程后导入。'));if(files.length>shown)results.append(btn(`显示更多（余 ${files.length-shown} 份）`,()=>{shown+=50;drawFiles()},'ghost'));
+  if(!files.length)results.append(empty('这个分类还没有资料','从课程下载文件，或选择所属课程后导入。'));
+  guideView.start();
  }
- async function search(){if(!query.value.trim()){drawFiles();return}const request=++searchVersion;submit.disabled=true;status.textContent='正在检索当前分类…';try{const data=await api('searchLibrary',{query:query.value,scope:libraryScope});if(view!=='library'||request!==searchVersion)return;results.replaceChildren();scopeHeading.textContent=libraryScope?(groupMap.get(libraryScope)?.name||'当前分类').replace(/^\d+ · /,''):'全部资料';const hits=data.results.filter(h=>accepted(h.file));status.textContent=`找到 ${hits.length} 个相关片段 · 已索引 ${data.documents} 份资料`+(data.warnings.length?` · ${data.warnings.length} 份文件未能提取正文`:'');for(const hit of hits){const card=el('article','search-hit');card.append(el('strong','',hit.file+' · '+(hit.page?'第 '+hit.page+' 页':'片段 '+hit.part)),el('small','library-file-path',friendlyLibraryPath(hit.relativePath||hit.file)),el('p','',hit.excerpt),btn('基于此资料提问',async()=>{await go('chat');$('#prompt').value=`请阅读「${hit.relativePath||hit.file}」中与「${query.value}」相关的内容，并注明来源页码或片段。`},'small'),btn('显示来源文件',()=>api('openFile',{path:hit.path}),'ghost small'));results.append(card)}if(!hits.length)results.append(empty('没有找到匹配片段','可更换关键词、资料类型或课程分类。'))}catch(error){if(request===searchVersion)status.textContent=error.message}finally{submit.disabled=false}}
+ async function search(){if(!query.value.trim()){drawFiles();return}const request=++searchVersion;foldControls.hidden=true;guideView?.toolbar.remove();submit.disabled=true;status.textContent='正在检索当前分类…';try{const data=await api('searchLibrary',{query:query.value,scope:libraryScope});if(view!=='library'||request!==searchVersion)return;results.replaceChildren();scopeHeading.textContent=libraryScope?(groupMap.get(libraryScope)?.name||'当前分类').replace(/^\d+ · /,''):'全部资料';const hits=data.results.filter(h=>accepted(h.file));status.textContent=`找到 ${hits.length} 个相关片段 · 已索引 ${data.documents} 份资料`+(data.warnings.length?` · ${data.warnings.length} 份文件未能提取正文`:'');for(const hit of hits){const card=el('article','search-hit');card.append(el('strong','',hit.file+' · '+(hit.page?'第 '+hit.page+' 页':'片段 '+hit.part)),el('small','library-file-path',friendlyLibraryPath(hit.relativePath||hit.file)),el('p','',hit.excerpt),btn('基于此资料提问',async()=>{await go('chat');$('#prompt').value=`请阅读「${hit.relativePath||hit.file}」中与「${query.value}」相关的内容，并注明来源页码或片段。`},'small'),btn('显示来源文件',()=>api('openFile',{path:hit.path}),'ghost small'));results.append(card)}if(!hits.length)results.append(empty('没有找到匹配片段','可更换关键词、资料类型或课程分类。'))}catch(error){if(request===searchVersion)status.textContent=error.message}finally{submit.disabled=false}}
  form.onsubmit=e=>{e.preventDefault();search()};type.onchange=()=>query.value.trim()?search():drawFiles();order.onchange=()=>query.value.trim()?search():drawFiles();drawGroups();drawFiles();
 }
 

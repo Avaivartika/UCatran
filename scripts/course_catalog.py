@@ -91,7 +91,9 @@ def catalog_resources(moodle, course_id, sections):
             attachments = [(f, '作业附件') for f in assignment.get('introattachments', [])]
             attachments += [(f, '作业正文链接') for f in assignment.get('introfiles', [])]
             files = [(f, '资料文件夹' if module.get('modname') == 'folder' else '活动文件')
-                     for f in module.get('contents', []) if f.get('type') == 'file']
+                     for f in module.get('contents', []) if f.get('type') == 'file'
+                     and not (module.get('modname') == 'page' and f.get('filename') == 'index.html'
+                              and not f.get('filesize'))]
             by_module[module['id']] = collect(section, module, attachments + files,
                                              [(module.get('description'), '活动正文链接'), (assignment.get('intro'), '作业正文链接')])
     return resources, by_section, by_module, warnings

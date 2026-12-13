@@ -116,16 +116,16 @@ function showUpdateStatus(status){
   current:'已经是最新版本。',
   available:'发现新版 '+available+'。',
   downloading:'正在下载 '+available+' · '+percent+'%',
-  downloaded:'新版 '+available+' 已下载并通过校验。',
+  downloaded:status?.waiting?'新版已通过校验，当前任务完成后将自动重启安装。':'新版 '+available+' 已下载并通过校验。',
   installing:'正在重启并安装 '+available+'…',
   error:'检查更新失败。',
   unsupported:'应用内更新适用于 Windows 安装版。',
  };
- feedback.textContent=labels[phase]+(error?' '+error:'');
+ feedback.textContent=status?.recovering?'连接中断，正在切换网络路径并自动重试…':labels[phase]+(error?' '+error:'');
  const check=$('#check-updates'),install=$('#install-update'),progress=$('#update-progress');
  check.hidden=['unsupported','downloaded','installing'].includes(phase);
  check.disabled=['loading','checking','downloading'].includes(phase);
- install.hidden=!['available','downloading','downloaded','installing'].includes(phase);
+ install.hidden=!!status?.waiting||!['available','downloading','downloaded','installing'].includes(phase);
  install.disabled=['downloading','installing'].includes(phase);
  install.textContent=phase==='downloaded'?'重启安装':phase==='installing'?'正在安装…':'一键更新';
  progress.hidden=phase!=='downloading';

@@ -130,58 +130,98 @@ function fileSelect(label, options) {
  return control;
 }
 
-function courseDownloads(data, sections) {
- const panel=el('section','course-downloads'), heading=el('div','library-heading');
- const title=el('h2','','课程文件');
+function courseDownloads(data,sections){
+ const panel=el('section','course-downloads');
+ const guides=groupGuideController(panel);
+ const allGroups=new Map();
+ for(const section of sections){
+  for(const module of [null,...section.items]){
+   const resources=module?module.files:section.files;
+   for(const file of resources||[]){
+    const folder=fileFolder(file.filepath);
+    const key=JSON.stringify(['course',data.id,section.id,module?.id,folder]);
+    if(!allGroups.has(key))allGroups.set(key,{
+     key,course:data.course,section:section.name,chapter:section,module,folder,
+     activity:module?.name||'章节正文',description:module?.description||(!module?section.summary:''),files:[]
+    });
+    allGroups.get(key).files.push(file);
+   }
+  }
+ }
+ const groups=[...allGroups.values()];
+ for(const group of groups)group.category=fileCategory(group);
+ const files=groups.flatMap(group=>group.files);
+ const heading=el('div','library-heading'),title=el('h2','','课程文件');
  const openLibrary=btn('打开资料库',async()=>{
   await load();
   libraryScope=state.library.find(local=>local.scope?.startsWith('Moodle/'+data.id+' · '))?.scope||'';
   await go('library');
  },'ghost small');
  heading.append(title,openLibrary);
- const files=sections.flatMap(section=>[
-  ...(section.files||[]).map(file=>({file,section})),
-  ...section.items.flatMap(module=>(module.files||[]).map(file=>({file,section,module})))
- ]);
+ const overview=el('div','file-overview');
  const search=el('input','search');
  search.placeholder='搜索文件、章节、活动或文件夹';
  search.setAttribute('aria-label','搜索课程文件');
- const sectionFilter=fileSelect('文件所属章节',[['','全部章节'],...sections.filter(s=>files.some(f=>f.section===s)).map(s=>[s.id,s.name||'课程概览'])]);
- const sourceFilter=fileSelect('文件来源',[['','全部来源'],...[...new Set(files.map(({file})=>file.source).filter(Boolean))].map(source=>[source,source])]);
+ const sectionFilter=fileSelect('文件所属章节',[['','全部章节'],...sections.filter(s=>groups.some(g=>g.chapter===s)).map(s=>[s.id,s.name||'课程概览'])]);
+ const sourceFilter=fileSelect('文件来源',[['','全部来源'],...[...new Set(files.map(f=>f.source).filter(Boolean))].map(source=>[source,source])]);
  const statusFilter=fileSelect('文件下载状态',[['','全部状态'],['new','未下载'],['updated','有新版或需重新下载'],['current','已下载'],['failed','未完成']]);
  const order=fileSelect('文件排序',[['course','课程顺序'],['updated','各组内按更新时间'],['name','各组内按名称']]);
  const filters=el('div','course-content-toolbar');
  filters.append(search,sectionFilter,sourceFilter,statusFilter,order);
  const toolbar=el('div','course-download-toolbar'),summary=el('strong'),count=el('span','course-download-count'),results=el('div','course-download-results');
  const selected=new Set();
- let visible=[],shown=100,feedback='';
- const select=btn('',()=>{
-  const candidates=selectable();
-  if(candidates.every(({file})=>selected.has(file.id)))for(const {file} of candidates)selected.delete(file.id);
-  else for(const {file} of candidates)if(selected.size<500)selected.add(file.id);
+ let visible=[],feedback='',category='',batchControls=[];
+ function selectable(items){return items.filter(file=>file.id&&courseFileState(file).id!=='current')}
+ function selectFiles(items){
+  const candidates=selectable(items);
+  if(candidates.length&&candidates.every(file=>selected.has(file.id))){
+   for(const file of candidates)selected.delete(file.id);
+  }else{
+   for(const file of candidates)if(selected.size<500)selected.add(file.id);
+   if(candidates.some(file=>!selected.has(file.id)))notice('每批最多下载 500 份文件，已选满本批。');
+  }
   draw();
- },'ghost small');
+ }
+ const select=btn('选择匹配项',()=>selectFiles(visible),'ghost small');
  const clear=btn('取消选择',()=>{selected.clear();draw()},'ghost small');
- const download=btn('下载所选',async()=>runCourseDownload(data,files.filter(({file})=>selected.has(file.id)&&courseFileState(file).id!=='current').map(({file})=>file)),'primary small');
+ const download=btn('下载所选',()=>runCourseDownload(data,files.filter(f=>selected.has(f.id)&&courseFileState(f).id!=='current')),'primary small');
  const progress=el('p','course-download-feedback');
  progress.setAttribute('role','status');
  toolbar.append(summary,select,clear,download);
- panel.append(heading);
- if(data.cachedAt)panel.append(el('p','course-file-metadata','清单更新于 '+fileDate(data.cachedAt)));
+ const resultBar=el('div','file-result-bar');
+ resultBar.append(count,fileFoldControls(results));
+ panel.append(heading,overview);
+ if(data.cachedAt)panel.append(el('small','course-file-metadata','清单更新于 '+fileDate(data.cachedAt)));
  for(const warning of data.fileWarnings||[])panel.append(el('p','course-file-error',warning));
- panel.append(filters,toolbar,progress,count,results);
-
- function selectable(){return visible.filter(({file})=>file.id&&courseFileState(file).id!=='current')}
+ const categories=el('div','file-categories');
+ const counts=new Map([['',files.length]]);
+ for(const group of groups)counts.set(group.category,(counts.get(group.category)||0)+group.files.length);
+ for(const [name,total] of counts){
+  const filter=btn((name||'全部用途')+' '+total,()=>{category=name;draw()},'small ghost');
+  filter.dataset.category=name;
+  categories.append(filter);
+ }
+ panel.append(categories,filters,toolbar,progress,guides.toolbar,resultBar,results);
+ function addSelection(summary,items,label){
+  if(state.demo||!selectable(items).length)return;
+  const button=btn('',()=>selectFiles(items),'small ghost file-select-group');
+  button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation()});
+  batchControls.push({button,items,label});
+  summary.append(button);
+ }
  function selectionChanged(){
-  const candidates=selectable();
-  const picked=selected.size;
-  summary.textContent='已选 '+picked+' 份';
-  const selectedMatches=candidates.filter(({file})=>selected.has(file.id)).length;
-  const limit=500-picked+selectedMatches;
-  select.textContent=candidates.length&&selectedMatches===candidates.length?'取消选择匹配项':candidates.length>limit?'选择匹配项（最多 500 份）':'选择匹配项';
-  select.disabled=!candidates.length||!!courseDownloadJob||state.demo;
-  clear.disabled=!picked||!!courseDownloadJob;
-  download.disabled=!picked||!!courseDownloadJob||state.demo;
+  const picked=files.filter(f=>selected.has(f.id));
+  const hidden=picked.filter(f=>!visible.includes(f)).length;
+  const size=picked.reduce((bytes,f)=>bytes+(f.size||0),0);
+  summary.textContent='已选 '+picked.length+' 份'+(size?' · '+readableBytes(size):'')+(hidden?' · 含其他筛选下的 '+hidden+' 份':'');
+  for(const {button,items,label} of batchControls){
+   const candidates=selectable(items);
+   const chosen=candidates.filter(f=>selected.has(f.id)).length;
+   button.textContent=(chosen&&chosen===candidates.length?'取消选择':'选择')+label;
+   button.disabled=!candidates.length||!!courseDownloadJob||state.demo;
+  }
+  clear.disabled=!picked.length||!!courseDownloadJob;
+  download.disabled=!picked.length||!!courseDownloadJob||state.demo;
  }
  function updateProgress(){
   const job=courseDownloadJob;
@@ -190,53 +230,58 @@ function courseDownloads(data, sections) {
  }
  function draw(){
   const q=search.value.trim().toLowerCase();
-  visible=files.filter(({file,section,module})=>
-   (!sectionFilter.value||sectionFilter.value===String(section.id))&&
-   (!sourceFilter.value||sourceFilter.value===file.source)&&
-   (!statusFilter.value||statusFilter.value===courseFileState(file).id)&&
-   (!q||[file.name,file.filepath,module?.name,section.name].join(' ').toLowerCase().includes(q)));
-  for(const {file} of files)if(courseFileState(file).id==='current')selected.delete(file.id);
-  count.textContent='匹配 '+visible.length+' / '+files.length+' 份文件';
-  selectionChanged();updateProgress();results.replaceChildren();
+  const filtered=!!(q||sectionFilter.value||statusFilter.value||sourceFilter.value||category);
+  const chapters=new Map();
+  visible=[];
+  for(const group of groups){
+   if(category&&group.category!==category)continue;
+   if(sectionFilter.value&&String(group.chapter.id)!==sectionFilter.value)continue;
+   const items=group.files.filter(file=>
+    (!sourceFilter.value||sourceFilter.value===file.source)&&
+    (!statusFilter.value||statusFilter.value===courseFileState(file).id)&&
+    (!q||[file.name,group.folder,group.activity,group.section].join(' ').toLowerCase().includes(q)));
+   if(!items.length)continue;
+   if(!chapters.has(group.chapter))chapters.set(group.chapter,[]);
+   chapters.get(group.chapter).push({group,items});
+   visible.push(...items);
+  }
+  for(const file of files)if(courseFileState(file).id==='current')selected.delete(file.id);
+  for(const filter of categories.children)filter.setAttribute('aria-pressed',String(filter.dataset.category===category));
+  overview.textContent=groups.length+' 组 · '+fileGroupStats(files,true);
+  count.textContent=chapters.size+' 个章节 · 匹配 '+visible.length+' / '+files.length+' 份文件';
+  batchControls=[{button:select,items:visible,label:'匹配项'}];
+  updateProgress();
+  results.replaceChildren();
   if(!visible.length){
    results.append(empty(files.length?'没有匹配文件':'课程暂未列出可直接下载的文件',files.length?'可清除筛选条件或换一个关键词。':'可在 Moodle 查看课程活动中的资源。'));
-   return;
   }
-  const chapters=new Map();
-  for(const entry of visible){
-   const {file,section,module}=entry;
-   if(!chapters.has(section))chapters.set(section,new Map());
-   const key=JSON.stringify([module?.id,fileFolder(file.filepath)]);
-   const groups=chapters.get(section);
-   if(!groups.has(key))groups.set(key,[]);
-   groups.get(key).push(entry);
-  }
-  let remaining=shown;
-  for(const [section,groups] of chapters){
-   if(remaining<=0)break;
-   const chapter=el('section','course-download-chapter');
-   chapter.append(el('h3','',section.name||'课程概览'));
-   for(const entries of groups.values()){
-    if(remaining<=0)break;
-    const {file,module}=entries[0];
-    const group=el('div','course-download-group');
-    group.append(el('h4','',[module?.name||'章节正文',fileFolder(file.filepath)].filter(Boolean).join(' / ')));
-    if(order.value==='updated')entries.sort((a,b)=>(b.file.modified||0)-(a.file.modified||0));
-    if(order.value==='name')entries.sort((a,b)=>a.file.name.localeCompare(b.file.name,'zh-CN',{numeric:true}));
-    for(const entry of entries.slice(0,remaining))group.append(courseFileRow(entry.file,data,entry.module,entry.file.id?selected:null,selectionChanged));
-    remaining-=entries.length;
-    chapter.append(group);
+  let chapterIndex=0;
+  for(const [section,entries] of chapters){
+   const chapterFiles=entries.flatMap(entry=>entry.items);
+   const chapter=fileDisclosure({key:JSON.stringify(['chapter',data.id,section.id]),title:section.name||'课程概览',
+    kind:'course-download-chapter',subtitle:entries.length+' 组 · '+fileGroupStats(chapterFiles,true),initial:chapterIndex++===0,filtered});
+   addSelection(chapter.summary,chapterFiles,'本章');
+   for(const {group,items} of entries){
+    const block=fileDisclosure({key:group.key,title:[group.activity,group.folder].filter(Boolean).join(' / '),
+     kind:'course-download-group',subtitle:group.category+' · '+fileGroupStats(items,true),initial:items.length<=3,filtered});
+    addSelection(block.summary,items,'本组');
+    guides.attach(group,block.heading);
+    if(order.value==='updated')items.sort((a,b)=>(b.modified||0)-(a.modified||0));
+    if(order.value==='name')items.sort((a,b)=>a.name.localeCompare(b.name,'zh-CN',{numeric:true}));
+    for(const file of items)block.details.append(courseFileRow(file,data,group.module,file.id?selected:null,selectionChanged));
+    chapter.details.append(block.details);
    }
-   results.append(chapter);
+   results.append(chapter.details);
   }
-  if(visible.length>shown)results.append(btn('显示更多文件（余 '+(visible.length-shown)+' 份）',()=>{shown+=100;draw()},'ghost'));
+  selectionChanged();
+  guides.report();
+  if(panel.isConnected&&!panel.hidden)guides.start();
  }
  function changed(event){
   if(event?.detail?.courseId===data.id)feedback=event.detail.message;
   if(panel.isConnected&&!panel.hidden)draw();
  }
- search.oninput=()=>{shown=100;draw()};
- for(const filter of [sectionFilter,sourceFilter,statusFilter,order])filter.onchange=()=>{shown=100;draw()};
- draw();
+ search.oninput=draw;
+ for(const filter of [sectionFilter,sourceFilter,statusFilter,order])filter.onchange=draw;
  return {panel,changed,updateProgress,draw};
 }
