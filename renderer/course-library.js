@@ -1,5 +1,8 @@
 /* Course and library views. All Moodle content is rendered as safe DOM nodes. */
 let courseListQuery='',courseListOrder='recent',courseRequest=0,libraryScope='';
+let courseDownloadView;
+document.addEventListener('course-download-change',event=>courseDownloadView?.changed(event));
+document.addEventListener('course-download-progress',()=>courseDownloadView?.updateProgress());
 const coverRequests=new Map();
 const activityNames={resource:'文件资料',folder:'资料文件夹',url:'外部链接',page:'课程页面',book:'课程书籍',label:'课程说明',assign:'作业',quiz:'测验',forum:'讨论区',feedback:'反馈',choice:'选择活动',lesson:'学习单元',workshop:'互评活动',attendance:'出勤',lti:'外部学习工具',glossary:'术语表'};
 function friendlyLibraryPath(value){return String(value||'').split(/[\\/]/).filter(p=>p!=='Moodle').map(p=>p==='Personal'?'个人资料':p.replace(/^\d+ · /,'')).join(' / ')}
@@ -57,32 +60,52 @@ function courses(){
    const card=el('article','course course-card'),cover=el('div','course-card-cover');cover.dataset.variant=String(Number(c.id)%4);cover.append(el('span','course-cover-code',c.shortname||'MOODLE'));card.append(cover);
    const body=el('div','course-card-body');body.append(el('span','code',c.shortname),el('h3','',c.name));if(c.summary)body.append(el('p','course-card-summary',c.summary));
    if(typeof c.progress==='number'){const progress=el('progress');progress.max=100;progress.value=c.progress;progress.setAttribute('aria-label','课程完成进度');const row=el('div','course-progress');row.append(progress,el('small','',Math.round(c.progress)+'%'));body.append(row)}
-   const actions=el('div','row');actions.append(btn('浏览课程 →',()=>browse(c),'primary'),btn('Moodle ↗',()=>api('openLink',{url:c.url}),'ghost small'));body.append(actions);card.append(body);grid.append(card);courseCover(cover,c.image,c.name+'课程封面');
+   const actions=el('div','row');actions.append(btn('浏览课程 →',()=>browse(c),'primary'),btn('课程文件',()=>browse(c,{files:true}),'ghost small'),btn('Moodle ↗',()=>api('openLink',{url:c.url}),'ghost small'));body.append(actions);card.append(body);grid.append(card);courseCover(cover,c.image,c.name+'课程封面');
   }
  };
  search.oninput=draw;sort.onchange=draw;draw();
 }
-async function browse(c){
+async function browse(c,{files:showFiles=false,refresh=false}={}){
  const request=++courseRequest;notice('正在读取课程章节和资料…');
- const data=await api('browse',{course:String(c.id)});if(view!=='courses'||request!==courseRequest)return;
+ const data=await api('browse',{course:String(c.id),refresh});if(view!=='courses'||request!==courseRequest)return;
  notice(data.stale?'正在显示缓存课程。'+data.warning:'');currentCourse=data;page.replaceChildren();
- const back=btn('← 返回课程',()=>{++courseRequest;currentCourse=null;render()},'ghost');const links=el('div','row');links.append(back,btn('在 Moodle 打开 ↗',()=>api('openLink',{url:data.url||c.url}),'ghost'));page.append(links);
+ const back=btn('← 返回课程',()=>{++courseRequest;currentCourse=null;courseDownloadView=null;render()},'ghost');const links=el('div','row');
+ links.append(back,btn('在 Moodle 打开 ↗',()=>api('openLink',{url:data.url||c.url}),'ghost'),btn('刷新课程清单',()=>browse(c,{files:showFiles,refresh:true}),'ghost'));page.append(links);
  const hero=el('section','course-detail-hero'),copy=el('div','course-detail-copy');copy.append(el('small','',data.shortname||c.shortname),el('h2','',data.course));hero.append(copy);page.append(hero);courseCover(hero,data.image||c.image,data.course+'课程封面');
- const sections=data.sections||[],allFiles=sections.reduce((n,s)=>n+s.items.reduce((m,i)=>m+(i.files||[]).length,0),0);copy.append(el('p','',`${sections.length} 个章节 · ${allFiles} 份可下载资料`));
- const toolbar=el('div','course-content-toolbar'),search=el('input','search'),filter=el('select');search.placeholder='搜索这门课的章节、活动或文件';search.setAttribute('aria-label','搜索课程内容');filter.setAttribute('aria-label','课程内容类型');for(const [id,label]of [['all','全部内容'],['files','可下载资料'],['activity','学习活动'],['notes','课程说明']]){const o=el('option','',label);o.value=id;filter.append(o)}toolbar.append(search,filter);page.append(toolbar);
- const layout=el('div','course-content-layout'),outline=el('nav','course-outline'),content=el('div','course-section-content');outline.setAttribute('aria-label','课程章节');layout.append(outline,content);page.append(layout);
+ const sections=data.sections||[];
+ const fileCounts=s=>(s.files||[]).length+(s.items||[]).reduce((n,m)=>n+(m.files||[]).length,0);
+ const allFiles=sections.reduce((n,s)=>n+fileCounts(s),0);copy.append(el('p','',`${sections.length} 个章节 · ${allFiles} 份文件`));
+ const tabs=el('div','course-view-tabs'),chapterPanel=el('div');
+ const chaptersTab=btn('课程章节',()=>setTab(false),'ghost'),filesTab=btn('课程文件 · '+allFiles,()=>setTab(true),'ghost');
+ tabs.append(chaptersTab,filesTab);
+ const filePanel=courseDownloads(data,sections);
+ page.append(tabs,chapterPanel,filePanel.panel);
+ function setTab(files){
+  showFiles=files;chapterPanel.hidden=files;filePanel.panel.hidden=!files;
+  chaptersTab.setAttribute('aria-pressed',String(!files));filesTab.setAttribute('aria-pressed',String(files));
+  if(files)filePanel.draw();
+ }
+ setTab(showFiles);
+ const toolbar=el('div','course-content-toolbar'),search=el('input','search'),filter=el('select');search.placeholder='搜索这门课的章节、活动或文件';search.setAttribute('aria-label','搜索课程内容');filter.setAttribute('aria-label','课程内容类型');for(const [id,label]of [['all','全部内容'],['activity','学习活动'],['notes','课程说明']]){const o=el('option','',label);o.value=id;filter.append(o)}toolbar.append(search,filter);chapterPanel.append(toolbar);
+ const layout=el('div','course-content-layout'),outline=el('nav','course-outline'),content=el('div','course-section-content');outline.setAttribute('aria-label','课程章节');layout.append(outline,content);chapterPanel.append(layout);
  let selected=0,shown=30;
- const fileCounts=s=>(s.items||[]).reduce((n,m)=>n+(m.files||[]).length,0);
- const matches=(s,m)=>{const q=search.value.trim().toLowerCase();return (!q||(s.name+' '+m.name+' '+m.description+' '+(m.files||[]).map(f=>f.name).join(' ')).toLowerCase().includes(q))&&(filter.value==='all'||filter.value==='files'&&(m.files||[]).length||filter.value==='notes'&&['label','page','book'].includes(m.type)||filter.value==='activity'&&!['label','resource','folder'].includes(m.type))};
- function resourceRow(file,module){
-  const row=el('div','course-file'),label=el('div','grow'),suffix=(file.name||'').split('.').pop().toUpperCase();label.append(el('strong','',file.name),el('small','muted',`${suffix.length<8?suffix+' · ':''}${readableBytes(file.size)}${file.filepath&&file.filepath!=='/'?' · '+file.filepath:''}`));
-  const download=btn('下载到资料库',async()=>{const original=download.textContent;download.textContent='正在下载…';try{const r=await api('download',{...file,courseId:data.id||c.id,moduleId:module.id});download.textContent=r.exists?'已在资料库 ✓':'已下载 ✓';notice(`资料已归档：${r.course||data.course} → ${r.section||'课程资料'}`);await load()}catch(error){download.textContent=original;throw error}},'small');row.append(label,download);return row;
+ const matches=(s,m)=>{const q=search.value.trim().toLowerCase();return (!q||(s.name+' '+m.name+' '+m.description+' '+(m.files||[]).map(f=>f.name).join(' ')).toLowerCase().includes(q))&&(filter.value==='all'||filter.value==='notes'&&['label','page','book'].includes(m.type)||filter.value==='activity'&&!['label','resource','folder'].includes(m.type))};
+ function inlineFiles(files,module){
+  const wrap=el('div','course-files');wrap.append(el('h4','',`资料文件 · ${files.length}`));
+  for(const f of files.slice(0,5))wrap.append(courseFileRow(f,data,module));
+  if(files.length>5){
+   const more=el('details','course-more-files');
+   more.append(el('summary','',`展开其余 ${files.length-5} 份资料`));
+   for(const f of files.slice(5))more.append(courseFileRow(f,data,module));
+   wrap.append(more);
+  }
+  return wrap;
  }
  function moduleCard(module,section){
   const card=el('article','course-module'+(module.type==='label'?' course-note':'')),head=el('div','course-module-head'),title=el('div','grow');title.append(el('span','activity-kind',activityNames[module.type]||'课程活动'),el('h3','',module.name));head.append(title);if(module.completed)head.append(el('span','tag','已完成'));if(module.url)head.append(btn('打开活动 ↗',()=>api('openLink',{url:module.url}),'ghost small'));card.append(head);
   if(search.value.trim())card.prepend(el('small','muted course-result-section',section.name));
   if(module.content?.length||module.description){const rich=courseRichContent(module.content,module.description);if((module.description||'').length>1200){const more=el('details','course-description-more');more.append(el('summary','','阅读完整说明'),rich);card.append(el('p','course-description-preview',(module.description||'').slice(0,260)+'…'),more)}else card.append(rich)}
-  const files=module.files||[];if(files.length){const wrap=el('div','course-files');wrap.append(el('h4','',`资料文件 · ${files.length}`));for(const f of files.slice(0,5))wrap.append(resourceRow(f,module));if(files.length>5){const more=el('details','course-more-files');more.append(el('summary','',`展开其余 ${files.length-5} 份资料`));for(const f of files.slice(5))more.append(resourceRow(f,module));wrap.append(more)}card.append(wrap)}
+  const files=module.files||[];if(files.length)card.append(inlineFiles(files,module));
   if(!module.description&&!files.length&&!module.url)card.append(el('p','hint','此活动的详情请在 Moodle 课程页查看。'));
   return card;
  }
@@ -92,12 +115,26 @@ async function browse(c){
   const selectedSection=sections[selected]||sections[0],searching=!!search.value.trim(),active=searching?sections:[selectedSection];
   content.append(el('h2','course-section-title',searching?'课程搜索结果':selectedSection.name||'课程概览'));
   if(!searching&&(selectedSection.content?.length||selectedSection.summary))content.append(courseRichContent(selectedSection.content,selectedSection.summary));
+  if(!searching&&selectedSection.files?.length)content.append(inlineFiles(selectedSection.files));
   const matched=active.flatMap(s=>(s.items||[]).filter(m=>matches(s,m)).map(m=>({m,s})));content.append(el('p','hint',`${matched.length} 项内容${searching?' · 按原课程章节排序':''}`));
   for(const {m,s}of matched.slice(0,shown))content.append(moduleCard(m,s));
   if(matched.length>shown)content.append(btn(`显示更多（余 ${matched.length-shown} 项）`,()=>{shown+=30;draw()},'ghost'));
   if(!matched.length)content.append(empty(searching?'没有匹配的课程内容':'此章节没有匹配内容','可更换关键词或内容类型。'));
   if(!searching){const row=el('div','course-section-pager');if(selected>0)row.append(btn('← 上一章节',()=>{selected--;shown=30;draw()},'ghost'));if(selected<sections.length-1)row.append(btn('下一章节 →',()=>{selected++;shown=30;draw()},'ghost'));content.append(row)}
  }
+ courseDownloadView={
+  changed(event){
+   if(!chapterPanel.isConnected)return;
+   if(event.detail?.courseId===data.id&&!showFiles)notice(event.detail.message);
+   filePanel.changed(event);
+   draw();
+  },
+  updateProgress(){
+   if(!chapterPanel.isConnected)return;
+   filePanel.updateProgress();
+   if(!showFiles)notice('课程文件下载中 · '+courseDownloadJob.done+' / '+courseDownloadJob.total);
+  }
+ };
  search.oninput=()=>{shown=30;draw()};filter.onchange=()=>{shown=30;draw()};draw();
 }
 function library(){
@@ -114,8 +151,48 @@ function library(){
  function selectedFiles(){return state.library.filter(f=>!libraryScope||(f.course==='待归档'?'@unfiled':f.scope)===libraryScope)}
  function accepted(name){const ext=name.split('.').pop().toLowerCase();return type.value==='all'||type.value==='pdf'&&ext==='pdf'||type.value==='text'&&['txt','md','csv'].includes(ext)||type.value==='slides'&&['ppt','pptx','key'].includes(ext)||type.value==='other'&&!['pdf','txt','md','csv','ppt','pptx','key'].includes(ext)}
  function drawGroups(){groups.replaceChildren();for(const [key,label,count]of [['','全部资料',state.library.length],...[...groupMap].sort((a,b)=>a[1].name.localeCompare(b[1].name,'zh-CN')).map(([key,g])=>[key,g.name.replace(/^\d+ · /,''),g.count])]){const b=btn('',async()=>{libraryScope=key;const courseId=/^Moodle\/(\d+) · /.exec(key)?.[1];courseSelect.value=courseId||'';shown=50;drawGroups();if(query.value.trim())await search();else drawFiles()},'library-group');b.setAttribute('aria-current',String(libraryScope===key));b.append(el('span','',label),el('small','',String(count)));groups.append(b)}}
- function drawFiles(){++searchVersion;results.replaceChildren();const files=selectedFiles().filter(f=>accepted(f.name));files.sort((a,b)=>order.value==='name'?a.name.localeCompare(b.name,'zh-CN'):(b.modified||0)-(a.modified||0));scopeHeading.textContent=libraryScope?(groupMap.get(libraryScope)?.name||'当前分类').replace(/^\d+ · /,''):'全部资料';status.textContent=`${files.length} 份资料 · ${readableBytes(files.reduce((n,f)=>n+f.size,0))}`;
-  for(const f of files.slice(0,shown)){const row=el('article','library-file-row'),label=el('div','grow');label.append(el('strong','',f.name),el('small','library-file-path',[f.course||'待归档',f.section].filter(Boolean).join(' / ')),el('small','muted',readableBytes(f.size)+(f.modified?' · '+new Date(f.modified).toLocaleDateString('zh-CN'):'')));const actions=el('div','row');if(/\.(pdf|txt|md|csv)$/i.test(f.name))actions.append(btn('问助手',async()=>{await go('chat');$('#prompt').value=`请读取资料库中的「${f.relativePath||f.name}」，总结核心内容，并注明来源。`},'small'));actions.append(btn('归类',()=>classifyLibraryFile(f),'ghost small'),btn('在文件夹中显示',()=>api('openFile',{path:f.path}),'ghost small'));row.append(label,actions);results.append(row)}
+ function drawFiles(){
+  ++searchVersion;results.replaceChildren();
+  const files=selectedFiles().filter(f=>accepted(f.name));
+  files.sort((a,b)=>order.value==='name'?a.name.localeCompare(b.name,'zh-CN',{numeric:true}):(b.downloadedAt||b.modified/1000)-(a.downloadedAt||a.modified/1000));
+  scopeHeading.textContent=libraryScope?(groupMap.get(libraryScope)?.name||'当前分类').replace(/^\d+ · /,''):'全部资料';
+  status.textContent=`${files.length} 份资料 · ${readableBytes(files.reduce((n,f)=>n+f.size,0))}`;
+  const courseGroups=new Map();
+  for(const file of files.slice(0,shown)){
+   const key=file.scope||file.course;
+   if(!courseGroups.has(key))courseGroups.set(key,{title:file.course?.replace(/^\d+ · /,'')||'待归档',sections:new Map()});
+   const sections=courseGroups.get(key).sections;
+   const sectionKey=file.sectionId??file.sectionName;
+   if(!sections.has(sectionKey))sections.set(sectionKey,{name:file.sectionName||'未指定章节',number:file.sectionNumber,groups:new Map()});
+   const activity=[file.activity,file.sourceFolder].filter(Boolean).join(' / '),activityKey=JSON.stringify([file.moduleId,activity]);
+   const groups=sections.get(sectionKey).groups;
+   if(!groups.has(activityKey))groups.set(activityKey,{activity,files:[]});
+   groups.get(activityKey).files.push(file);
+  }
+  for(const {title,sections} of courseGroups.values()){
+   const course=el('section','library-course-bucket');
+   if(!libraryScope)course.append(el('h4','',title));
+   for(const {name,groups} of [...sections.values()].sort((a,b)=>(a.number??Infinity)-(b.number??Infinity))){
+    const chapter=el('details','library-section-bucket');chapter.open=true;
+    chapter.append(el('summary','',name+' · '+[...groups.values()].reduce((n,group)=>n+group.files.length,0)+' 份'));
+    for(const {activity,files:group} of groups.values()){
+     const container=el('div','library-activity-bucket');
+     if(activity)container.append(el('h5','',activity));
+     for(const f of group){
+      const row=el('article','library-file-row'),label=el('div','grow'),actions=el('div','row');
+      label.append(el('strong','',f.name));
+      const dates=[readableBytes(f.size),f.source,f.sourceModified?'Moodle 更新于 '+fileDate(f.sourceModified):'',f.downloadedAt?'下载于 '+fileDate(f.downloadedAt):f.modified?'本地修改于 '+fileDate(f.modified/1000):''];
+      label.append(el('small','course-file-metadata',dates.filter(Boolean).join(' · ')));
+      if(/\.(pdf|txt|md|csv)$/i.test(f.name))actions.append(btn('问助手',async()=>{await go('chat');$('#prompt').value=`请读取资料库中的「${f.relativePath||f.name}」，总结核心内容，并注明来源。`},'small'));
+      actions.append(btn('归类',()=>classifyLibraryFile(f),'ghost small'),btn('在文件夹中显示',()=>api('openFile',{path:f.path}),'ghost small'));
+      row.append(label,actions);container.append(row);
+     }
+     chapter.append(container);
+    }
+    course.append(chapter);
+   }
+   results.append(course);
+  }
   if(!files.length)results.append(empty('这个分类还没有资料','从课程下载文件，或选择所属课程后导入。'));if(files.length>shown)results.append(btn(`显示更多（余 ${files.length-shown} 份）`,()=>{shown+=50;drawFiles()},'ghost'));
  }
  async function search(){if(!query.value.trim()){drawFiles();return}const request=++searchVersion;submit.disabled=true;status.textContent='正在检索当前分类…';try{const data=await api('searchLibrary',{query:query.value,scope:libraryScope});if(view!=='library'||request!==searchVersion)return;results.replaceChildren();scopeHeading.textContent=libraryScope?(groupMap.get(libraryScope)?.name||'当前分类').replace(/^\d+ · /,''):'全部资料';const hits=data.results.filter(h=>accepted(h.file));status.textContent=`找到 ${hits.length} 个相关片段 · 已索引 ${data.documents} 份资料`+(data.warnings.length?` · ${data.warnings.length} 份文件未能提取正文`:'');for(const hit of hits){const card=el('article','search-hit');card.append(el('strong','',hit.file+' · '+(hit.page?'第 '+hit.page+' 页':'片段 '+hit.part)),el('small','library-file-path',friendlyLibraryPath(hit.relativePath||hit.file)),el('p','',hit.excerpt),btn('基于此资料提问',async()=>{await go('chat');$('#prompt').value=`请阅读「${hit.relativePath||hit.file}」中与「${query.value}」相关的内容，并注明来源页码或片段。`},'small'),btn('显示来源文件',()=>api('openFile',{path:hit.path}),'ghost small'));results.append(card)}if(!hits.length)results.append(empty('没有找到匹配片段','可更换关键词、资料类型或课程分类。'))}catch(error){if(request===searchVersion)status.textContent=error.message}finally{submit.disabled=false}}

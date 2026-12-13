@@ -4,10 +4,12 @@ import hashlib
 import re
 import time
 import json
+import os
 import uuid
 from pathlib import Path
-from urllib.parse import urljoin, urlparse, urlunparse, parse_qsl, urlencode
+from urllib.parse import urljoin, urlparse, urlunparse, parse_qsl, urlencode, unquote
 from bs4 import BeautifulSoup, NavigableString, Comment
+from moodle_mcp.moodle import LoginRequired, MoodleError, MoodleTransportError
 
 
 def public_url(value, base):
@@ -15,6 +17,84 @@ def public_url(value, base):
     if url.scheme not in ('https', 'http') or url.username or url.password:
         return ''
     return urlunparse(url._replace(query=urlencode([(k, v) for k, v in parse_qsl(url.query) if k.lower() not in ('token', 'wstoken')])) )
+
+
+def resource_url(value, base):
+    """Normalize Moodle file URLs and reject foreign origins before using credentials."""
+    if not value:
+        return ''
+    try:
+        url = urlparse(public_url(value, base))
+    except ValueError:
+        return ''
+    origin = urlparse(base)
+    if url.scheme != 'https' or url.netloc != origin.netloc:
+        return ''
+    path = url.path.removeprefix('/webservice')
+    if not path.startswith('/pluginfile.php/'):
+        return ''
+    query = urlencode(sorted((k, v) for k, v in parse_qsl(url.query) if k.lower() not in ('forcedownload', 'sesskey')))
+    return urlunparse(url._replace(path=path, query=query, fragment=''))
+
+
+def catalog_resources(moodle, course_id, sections):
+    """Index files by visible section and activity, with the Moodle source kept intact."""
+    base = moodle.settings.base_url
+    resources, warnings = {}, []
+    assignments = {}
+    if any(m.get('modname') == 'assign' and m.get('uservisible') is not False
+           for s in sections for m in s.get('modules', []) if s.get('uservisible') is not False):
+        try:
+            payload = moodle.call('mod_assign_get_assignments', courseids=[course_id])
+            for course in payload.get('courses', []):
+                if str(course.get('id')) == str(course_id):
+                    assignments.update((str(a['id']), a) for a in course.get('assignments', []))
+            if payload.get('warnings'):
+                warnings.append('Moodle 返回了部分作业附件，请在原作业页核对。')
+        except MoodleError:
+            warnings.append('暂时无法读取作业附件，可在 Moodle 作业页核对。')
+
+    def collect(section, module, files, html_sources):
+        group = {}
+        def add(file, source):
+            url = resource_url(file.get('fileurl'), base)
+            if not url or url in group:
+                return
+            name = file.get('filename') or unquote(urlparse(url).path.rsplit('/', 1)[-1])
+            if not name or name in ('.', '..'):
+                return
+            file_id = hashlib.sha256(json.dumps([course_id, section['id'], (module or {}).get('id'), url]).encode()).hexdigest()
+            modified = file.get('timemodified') or None
+            size = file.get('filesize')
+            version = hashlib.sha256(json.dumps([file_id, modified, size]).encode()).hexdigest()
+            item = {'id':file_id, 'version':version, 'name':name, 'url':url,
+                    'size':size, 'modified':modified, 'filepath':file.get('filepath') or '/',
+                    'mimetype':file.get('mimetype'), 'source':source}
+            group[url] = item
+            resources[file_id] = (section, module, item)
+        for file, source in files:
+            add(file, source)
+        for html, source in html_sources:
+            for link in BeautifulSoup(html or '', 'html.parser').find_all('a', href=True):
+                add({'fileurl':link['href']}, source)
+        return list(group.values())
+
+    by_section, by_module = {}, {}
+    for section in sections:
+        if section.get('uservisible') is False:
+            continue
+        by_section[section['id']] = collect(section, None, [], [(section.get('summary'), '章节正文链接')])
+        for module in section.get('modules', []):
+            if module.get('uservisible') is False:
+                continue
+            assignment = assignments.get(str(module.get('instance')), {}) if module.get('modname') == 'assign' else {}
+            attachments = [(f, '作业附件') for f in assignment.get('introattachments', [])]
+            attachments += [(f, '作业正文链接') for f in assignment.get('introfiles', [])]
+            files = [(f, '资料文件夹' if module.get('modname') == 'folder' else '活动文件')
+                     for f in module.get('contents', []) if f.get('type') == 'file']
+            by_module[module['id']] = collect(section, module, attachments + files,
+                                             [(module.get('description'), '活动正文链接'), (assignment.get('intro'), '作业正文链接')])
+    return resources, by_section, by_module, warnings
 
 
 def rich_content(html, base):
@@ -101,10 +181,18 @@ def course_folder(root, course):
     return Path(root) / 'Moodle' / safe_component(str(course['id']) + ' · ' + course['fullname'])
 
 
-def destination(root, course, section, filename, module=None):
+def destination(root, course, section, filename, module=None, source_folder='/'):
     root = Path(root).resolve()
     folder = course_folder(root, course) / safe_component(str(section.get('section', section.get('id', 0))).zfill(2) + ' · ' + str(section.get('name') or '课程资料'), 40)
     if module: folder /= safe_component(str(module['id']) + ' · ' + str(module.get('name') or '资料'), 32)
+    parts = [part for part in str(source_folder).replace('\\', '/').split('/') if part and part not in ('.', '..')]
+    if parts:
+        nested = folder.joinpath(*(safe_component(part, 36) for part in parts))
+        if len(str(nested)) <= 194:
+            folder = nested
+        else:
+            digest = hashlib.sha256(str(source_folder).encode()).hexdigest()[:8]
+            folder /= safe_component(parts[-1], 16) + '-' + digest
     folder = folder.resolve()
     if not folder.is_relative_to(root): raise ValueError('资料目录超出资料库')
     name = safe_component(filename, 1024)
@@ -128,29 +216,144 @@ def locate_resource(moodle, course_id, module_id, url):
     raise ValueError('该资料不属于所选课程活动，请刷新课程后重试')
 
 
-def download_resource(moodle, args):
-    course, section, module, file = locate_resource(moodle, args['courseId'], args['moduleId'], args['url'])
+def validate_download(path, filename, size):
+    if size is not None and size != path.stat().st_size:
+        raise ValueError('文件大小与 Moodle 清单不符，请刷新清单后重试。')
+    suffix = Path(filename).suffix.lower()
+    with path.open('rb') as stream:
+        header = stream.read(1024)
+    if suffix == '.pdf' and b'%PDF-' not in header:
+        raise ValueError('Moodle 未返回有效 PDF，请到原页面核对。')
+    if suffix in ('.docx', '.xlsx', '.pptx', '.zip') and not header.startswith((b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08')):
+        raise ValueError('Moodle 未返回有效的压缩文档，请到原页面核对。')
+    if header.lstrip().startswith(b'{') and path.stat().st_size < 65536:
+        try:
+            payload = json.loads(path.read_text(encoding='utf8'))
+        except (ValueError, UnicodeError):
+            payload = None
+        if isinstance(payload, dict) and payload.get('exception') and payload.get('errorcode'):
+            if payload['errorcode'] in ('invalidtoken', 'invalidlogin'):
+                raise LoginRequired()
+            raise MoodleError('Moodle 返回文件访问错误，请在原页面核对权限。')
+
+
+def read_records(home):
+    try:
+        records = json.loads((home / 'download-records.json').read_text(encoding='utf8'))
+        return {key: value for key, value in records.items() if isinstance(value, dict)} if isinstance(records, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_records(home, records):
+    manifest = home / 'download-records.json'
+    temp = manifest.with_name(uuid.uuid4().hex + '.tmp')
+    try:
+        temp.write_text(json.dumps(records, ensure_ascii=False), encoding='utf8')
+        temp.replace(manifest)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def store_resource(moodle, course, section, module, file, records):
     root = moodle.settings.download_dir.resolve()
-    dest = destination(root, course, section, file.get('filename') or 'file', module)
-    manifest = moodle.settings.home / 'download-records.json'
-    try: records = json.loads(manifest.read_text(encoding='utf8'))
-    except (OSError, ValueError): records = {}
-    url = public_url(file['fileurl'], moodle.settings.base_url)
-    version = hashlib.sha256((url + ':' + str(file.get('timemodified') or file.get('filesize') or '')).encode()).hexdigest()
-    key = str(dest.relative_to(root))
-    if dest.exists() and records.get(key, {}).get('version') != version:
-        dest = dest.with_name(dest.stem[:100] + '-' + version[:8] + dest.suffix)
-        key = str(dest.relative_to(root))
-    if dest.exists():
-        if records.get(key, {}).get('version') == version:
-            return {'path':str(dest),'exists':True,'course':course['fullname'],'section':section['name']}
-        raise ValueError('本地存在同名文件，已保留原文件，请在资料库核对后重试')
+    dest = destination(root, course, section, file['name'], module, file['filepath'])
+    url, version = file['url'], file['version']
+    details = {'resourceId':file['id'], 'version':version, 'name':file['name'],
+               'course':course['fullname'], 'courseId':course['id'],
+               'section':section.get('name') or '课程概览', 'sectionId':section['id'],
+               'sectionNumber':section.get('section', 0), 'activity':(module or {}).get('name', ''),
+               'moduleId':(module or {}).get('id'), 'sourceFolder':file['filepath'],
+               'sourceModified':file['modified'], 'source':file['source']}
+    result = {'id':file['id'], 'course':details['course'], 'section':details['section'],
+              'metadata':{key:file[key] for key in ('version', 'size', 'modified')}}
+    old_versions = {hashlib.sha256((old_url + ':' + str(file['modified'] or file['size'] or '')).encode()).hexdigest()
+                    for old_url in (url, url.replace('/pluginfile.php/', '/webservice/pluginfile.php/', 1))}
+    for key, record in records.items():
+        current = record.get('resourceId') == file['id'] and record.get('version') == version
+        legacy = not record.get('resourceId') and record.get('course') == details['course'] and record.get('version') in old_versions
+        if not (current or legacy):
+            continue
+        cached = (root / key).resolve()
+        if not cached.is_relative_to(root):
+            continue
+        try:
+            validate_download(cached, file['name'], file['size'] if file['size'] is not None else record.get('size'))
+        except (OSError, ValueError, MoodleError, LoginRequired):
+            continue
+        if legacy:
+            records[key] = {**record, **details, 'size':cached.stat().st_size}
+            write_records(moodle.settings.home, records)
+        return {**result, 'path':str(cached), 'exists':True, 'status':'existing'}
+    if dest.exists() or str(dest.relative_to(root)) in records:
+        tag = version[:10]
+        dest = dest.with_name(dest.stem[:max(1, len(dest.stem)-11)] + '-' + tag + dest.suffix)
+        if dest.exists() or str(dest.relative_to(root)) in records:
+            dest = dest.with_name(dest.stem[:max(1, len(dest.stem)-11)] + '-' + uuid.uuid4().hex[:10] + dest.suffix)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    size = moodle.download(url, dest)
-    records[key] = {'version':version,'name':file.get('filename') or dest.name,'course':course['fullname'],'section':section['name'],'activity':module.get('name',''),'sourceFolder':file.get('filepath','/'),'downloadedAt':time.time()}
-    temp = manifest.with_suffix('.tmp')
-    temp.write_text(json.dumps(records, ensure_ascii=False), encoding='utf8');temp.replace(manifest)
-    return {'path':str(dest),'bytes':size,'course':course['fullname'],'section':section['name']}
+    staged = dest.with_name(uuid.uuid4().hex[:12] + '.partial')
+    try:
+        if file['size'] is not None and file['size'] > 250 * 1024 * 1024:
+            raise ValueError('超过应用内单文件 250 MB 上限，请在 Moodle 下载。')
+        size = moodle.download(url, staged)
+        validate_download(staged, file['name'], file['size'])
+        if os.name == 'nt':
+            staged.rename(dest)
+        else:
+            os.link(staged, dest)
+        key = str(dest.relative_to(root))
+        records[key] = {**details, 'size':size, 'downloadedAt':time.time()}
+        try:
+            write_records(moodle.settings.home, records)
+        except OSError:
+            records.pop(key)
+            dest.unlink()
+            raise
+    finally:
+        staged.unlink(missing_ok=True)
+    return {**result, 'path':str(dest), 'bytes':size, 'status':'downloaded'}
+
+
+def download_resource(moodle, args):
+    course = moodle.find_course(str(args['courseId']))
+    index, _, _, _ = catalog_resources(moodle, course['id'], moodle.course_contents(course['id']))
+    url = resource_url(args['url'], moodle.settings.base_url)
+    for section, module, file in index.values():
+        if str((module or {}).get('id')) == str(args['moduleId']) and file['url'] == url:
+            return store_resource(moodle, course, section, module, file, read_records(moodle.settings.home))
+    raise ValueError('该资料不属于所选课程活动，请刷新课程后重试。')
+
+
+def download_resources(moodle, course_id, ids, progress):
+    if not isinstance(ids, list) or not 1 <= len(ids) <= 500 or any(not isinstance(key, str) for key in ids):
+        raise ValueError('每批请选择 1 到 500 份课程文件。')
+    ids = list(dict.fromkeys(ids))
+    course = moodle.find_course(str(course_id))
+    index, _, _, _ = catalog_resources(moodle, course['id'], moodle.course_contents(course['id']))
+    records = read_records(moodle.settings.home)
+    results, paused = [], None
+    for key in ids:
+        item = index.get(key)
+        if paused:
+            result = {'id':key, 'status':'pending', 'error':paused}
+        elif not item:
+            result = {'id':key, 'status':'failed', 'error':'当前课程清单找不到此文件，请刷新。'}
+        else:
+            try:
+                result = store_resource(moodle, course, *item, records)
+            except LoginRequired:
+                paused = 'Moodle 登录已失效，请重新登录后重试。'
+                result = {'id':key, 'status':'failed', 'error':paused}
+            except MoodleTransportError as error:
+                paused = str(error)
+                result = {'id':key, 'status':'failed', 'error':paused}
+            except (MoodleError, ValueError) as error:
+                result = {'id':key, 'status':'failed', 'error':str(error)}
+            except OSError:
+                result = {'id':key, 'status':'failed', 'error':'无法写入资料库，请检查磁盘空间和目录权限。'}
+        results.append(result)
+        progress(phase='course-download', courseId=course_id, done=len(results), total=len(ids), file=result)
+    return {'results':results}
 
 
 def organize_downloads(moodle):

@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import tempfile
 import time
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -217,26 +218,38 @@ class Moodle:
         return events if limit is None else events[:limit]
 
     def file_url(self, url: str) -> str:
-        """Add the token to a pluginfile.php URL so the file can be downloaded."""
-        sep = "&" if "?" in url else "?"
-        return f"{url}{sep}token={self._token}"
+        """Use the Web Service endpoint for token-authenticated Moodle files."""
+        parsed = urlparse(url)
+        path = parsed.path
+        if path == '/pluginfile.php' or path.startswith('/pluginfile.php/'):
+            path = '/webservice' + path
+        query = [(key, value) for key, value in parse_qsl(parsed.query) if key.lower() not in ('token', 'wstoken')]
+        query.append(('token', self._token))
+        return urlunparse(parsed._replace(path=path, query=urlencode(query), fragment=''))
 
     def download(self, url: str, dest, max_bytes: int = 250 * 1024 * 1024) -> int:
         """Stream a Moodle file to `dest`; returns bytes written."""
         from pathlib import Path
         dest = Path(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        from urllib.parse import urlparse
         parsed, origin = urlparse(url), urlparse(self.settings.base_url)
-        if parsed.scheme != 'https' or parsed.netloc != origin.netloc:
-            raise MoodleError('File origin differs from Moodle site')
+        if parsed.scheme != 'https' or parsed.netloc != origin.netloc or not parsed.path.startswith(('/pluginfile.php/', '/webservice/pluginfile.php/')):
+            raise MoodleError('只能下载当前 Moodle 站点的文件。')
         if not self._token:
             raise LoginRequired()
         written = 0
         temporary = None
         try:
             with self._client.stream("GET", self.file_url(url)) as r:
+                if r.headers.get('cf-mitigated') == 'challenge' or r.status_code == 403:
+                    raise MoodleError('Moodle 拒绝了应用内下载，可在 Moodle 页面下载。')
+                if r.status_code == 404:
+                    raise MoodleError('Moodle 找不到这个文件，请刷新课程清单。')
+                if r.is_redirect:
+                    raise MoodleError('Moodle 要求在浏览器中打开此文件。')
                 response_status(r)
+                if not r.headers.get('content-disposition') and 'text/html' in r.headers.get('content-type', '').lower() and not parsed.path.lower().endswith(('.html', '.htm')):
+                    raise MoodleError('Moodle 返回了网页，可在 Moodle 页面下载。')
                 with tempfile.NamedTemporaryFile(mode='wb', dir=dest.parent, suffix='.partial', delete=False) as fh:
                     temporary = Path(fh.name)
                     for chunk in r.iter_bytes():

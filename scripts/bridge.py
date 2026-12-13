@@ -1,12 +1,11 @@
 """Line-delimited JSON bridge around the vendored Moodle connector, read-only."""
 import json, sys, os, re, shutil, time
 from pathlib import Path
-from urllib.parse import urlparse
 from moodle_mcp.config import load_settings
 from moodle_mcp.moodle import Moodle, MoodleError, LoginRequired, MoodleTransportError
 from moodle_mcp.auth import browser_login
 from bs4 import BeautifulSoup
-from course_catalog import rich_content, course_image_url, public_url, image_data, download_resource, organize_downloads
+from course_catalog import rich_content, course_image_url, public_url, image_data, catalog_resources, download_resource, download_resources, organize_downloads
 from task_board import scan_tasks, task_details, task_context, export_task, atomic_json
 s = load_settings()
 s.home.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -48,7 +47,7 @@ def run(method, args):
     course_file, course_cache=None,None
     if method == 'browse':
         course_file,course_cache=course_snapshot(str(args['course']),args.get('rich'))
-        if course_cache and time.time()-course_cache['cachedAt']<300:
+        if course_cache and course_cache.get('fileCatalog') == 1 and time.time()-course_cache['cachedAt']<300 and not args.get('refresh'):
             return course_cache
     mo = None
     try:
@@ -67,26 +66,28 @@ def run(method, args):
         if method == 'browse':
             c = mo.find_course(str(args['course']))
             sections = []
-            for sec in mo.course_contents(c['id']):
+            source_sections = mo.course_contents(c['id'])
+            _, section_files, module_files, warnings = catalog_resources(mo, c['id'], source_sections)
+            for sec in source_sections:
+                if sec.get('uservisible') is False: continue
                 items=[]
                 for m in sec.get('modules',[]):
                     if m.get('uservisible') is False: continue
-                    item={'id':m['id'],'name':m['name'],'type':m.get('modname'),'url':public_url(m.get('url'),s.base_url) if m.get('url') else '', 'description':clean(m.get('description'))[:6000], 'indent':min(4,max(0,m.get('indent',0))), 'completed':bool((m.get('completiondata') or {}).get('state')), 'files':[{'name':f.get('filename'),'url':public_url(f.get('fileurl'),s.base_url),'size':f.get('filesize'),'modified':f.get('timemodified'),'mimetype':f.get('mimetype'),'filepath':f.get('filepath')} for f in m.get('contents',[]) if f.get('type')=='file']}
+                    item={'id':m['id'],'name':m['name'],'type':m.get('modname'),'url':public_url(m.get('url'),s.base_url) if m.get('url') else '', 'description':clean(m.get('description'))[:6000], 'indent':min(4,max(0,m.get('indent',0))), 'completed':bool((m.get('completiondata') or {}).get('state')), 'files':module_files.get(m['id'],[])}
                     if args.get('rich'): item['content']=rich_content(m.get('description'),s.base_url)
                     items.append(item)
-                section={'id':sec.get('id'),'number':sec.get('section',len(sections)),'name':sec.get('name'),'summary':clean(sec.get('summary'))[:6000],'items':items}
+                section={'id':sec['id'],'number':sec.get('section',len(sections)),'name':sec.get('name'),'summary':clean(sec.get('summary'))[:6000],'items':items,'files':section_files.get(sec['id'],[])}
                 if args.get('rich'): section['content']=rich_content(sec.get('summary'),s.base_url)
-                if sec.get('uservisible') is not False: sections.append(section)
-            data={'id':c['id'],'course':c['fullname'],'shortname':c['shortname'],'url':f"{s.base_url}/course/view.php?id={c['id']}",'image':course_image_url(c,s.base_url),'sections':sections,'cachedAt':time.time()}
+                sections.append(section)
+            data={'id':c['id'],'course':c['fullname'],'shortname':c['shortname'],'url':f"{s.base_url}/course/view.php?id={c['id']}",'image':course_image_url(c,s.base_url),'sections':sections,'cachedAt':time.time(),'fileCatalog':1,'fileWarnings':warnings}
             if course_file:
                 try: atomic_json(course_file,data)
                 except OSError: pass
             return data
         if method == 'download':
-            url=args['url']; u=urlparse(url); origin=urlparse(s.base_url)
-            if u.scheme!='https' or u.netloc!=origin.netloc or not (u.path.startswith('/webservice/pluginfile.php/') or u.path.startswith('/pluginfile.php/')): raise ValueError('只允许下载当前 Moodle 的课程文件')
             if not args.get('courseId') or not args.get('moduleId'): raise ValueError('请从所属课程中下载资料')
             return download_resource(mo,args)
+        if method == 'download_resources': return download_resources(mo,args['courseId'],args['ids'],progress)
         raise ValueError('不支持的连接器工具')
     except (MoodleTransportError,LoginRequired) as error:
         if course_cache:

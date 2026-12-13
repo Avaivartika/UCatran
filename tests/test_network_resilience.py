@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import httpx
 from moodle_mcp.config import Settings
-from moodle_mcp.moodle import Moodle, LoginRequired, MoodleTransportError
+from moodle_mcp.moodle import Moodle, MoodleError, LoginRequired, MoodleTransportError
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 from course_catalog import image_data
@@ -64,3 +64,23 @@ class NetworkResilienceTests(unittest.TestCase):
             self.assertEqual(first['data'],stale['data'])
             self.assertEqual(stale['ttl'],60)
             self.assertEqual(target.read_bytes(),payload)
+
+    def test_download_uses_webservice_and_never_saves_a_challenge_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            requests = []
+            def handler(request):
+                requests.append(request)
+                if len(requests) == 1:
+                    return httpx.Response(200, content=b'%PDF-1.4')
+                return httpx.Response(403, headers={'cf-mitigated':'challenge'}, content=b'<html>challenge</html>')
+            moodle = self.client(handler, Path(folder))
+            url = moodle.settings.base_url+'/pluginfile.php/1/mod_folder/content/0/Lecture%201.pdf?token=old&download=1#notes'
+            good, blocked = Path(folder)/'lecture.pdf', Path(folder)/'blocked.pdf'
+            self.assertEqual(moodle.download(url,good),8)
+            self.assertEqual(requests[0].url.path,'/webservice/pluginfile.php/1/mod_folder/content/0/Lecture 1.pdf')
+            self.assertEqual(requests[0].url.params.get_list('token'),['test-token'])
+            self.assertEqual(requests[0].url.params.get('download'),'1')
+            self.assertFalse(requests[0].url.fragment)
+            with self.assertRaisesRegex(MoodleError,'拒绝了应用内下载'):
+                moodle.download(url,blocked)
+            self.assertEqual(list(Path(folder).iterdir()),[good])

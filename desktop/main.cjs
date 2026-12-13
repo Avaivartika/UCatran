@@ -15,7 +15,7 @@ const {createMoodleSync}=require('./moodle-sync.cjs');
 const {createUpdates}=require('./updates.cjs');
 const windowsAppId='local.uclstudy.desktop';
 const brandIcon=path.join(__dirname,'../renderer/assets/brand/ucatran.png');
-const root=path.resolve(__dirname,'..');let petWin,petStatus='陪你读书',positionTimer,petDrag=null;let win,controller,chatBusy=false,accountBusy=false,updates;
+const root=path.resolve(__dirname,'..');let petWin,petStatus='陪你读书',positionTimer,petDrag=null;let win,controller,chatBusy=false,accountBusy=false,libraryBusy=false,updates;
 const isDemo=process.env.UCL_STUDY_DEMO==='1',moodleSite='https://moodle.ucl.ac.uk';
 // Preserve prior workspace and OS encryption identity after the display-name change.
 app.setName('UCL Study');
@@ -51,8 +51,16 @@ function files(dir=library,records){
   const course=moodle&&parts.length>=3?parts[1]:personal?'个人资料':'待归档';
   const record=records?.[relativePath]||{};
   const courseName=moodle?(state.cache.courses?.data||[]).find(c=>parts[1]?.startsWith(String(c.id)+' · '))?.name:null;
-  const section=record.section?[record.section,record.activity,record.sourceFolder!=='/'?record.sourceFolder:''].filter(Boolean).join(' / '):moodle&&parts.length>=4?parts.slice(2,-1).join(' / '):'';
-  return [{name:record.name||entry.name,path:file,size:stat.size,modified:stat.mtimeMs,relativePath,course:record.course||courseName||course,scope:course==='待归档'?'':personal?'Personal':parts.slice(0,2).join('/'),section}];
+  const labels=moodle?parts.slice(2,-1).map(p=>p.replace(/^\d+ · /,'')):[];
+  const sectionName=record.section??labels[0]??'',activity=record.activity??labels[1]??'';
+  const sourceFolder=(record.sourceFolder??labels.slice(2).join('/')).split(/[\\/]/).filter(Boolean).join(' / ');
+  return [{name:record.name||entry.name,path:file,size:stat.size,modified:stat.mtimeMs,relativePath,
+   course:record.course||courseName||course,scope:course==='待归档'?'':personal?'Personal':parts.slice(0,2).join('/'),
+   section:[sectionName,activity,sourceFolder].filter(Boolean).join(' / '),sectionName,activity,sourceFolder,
+   sectionId:record.sectionId,moduleId:record.moduleId,
+   sectionNumber:record.sectionNumber??(Number(/^([0-9]+) · /.exec(parts[2]||'')?.[1])||undefined),
+   sourceModified:record.sourceModified,downloadedAt:record.downloadedAt,source:record.source,
+   resourceId:record.resourceId,version:record.version,recordedSize:record.size}];
  });
 }
 function petState(){return {...state.appearance,status:petStatus,busy:chatBusy}}
@@ -87,6 +95,9 @@ const workerOptions={start:startWorker,terminate:terminateWorker,timeout:method=
 const foreground=createConnectorWorker({...workerOptions,onProgress:progress=>emit({type:'taskProgress',...progress})});
 const background=createConnectorWorker(workerOptions);
 const artwork=createConnectorWorker(workerOptions);
+const downloads=createConnectorWorker({...workerOptions,
+ timeout:method=>method==='download_resources'?900_000:workerOptions.timeout(method),
+ onProgress:progress=>emit({type:'downloadProgress',...progress})});
 function stopWorker(){foreground.stop()}
 const localMethods=new Set(['read_document','search_library','index_library','logout']);
 function savedMoodle(){
@@ -155,7 +166,7 @@ async function action(method,args={}){
  if(method==='checkUpdates')return updates.check();
  if(method==='installUpdate')return updates.update();
  if(method==='moodleOnline'){autoSync(true);return true}
- if(accountBusy&&['taskDetails','summarizeTask','exportTask','courseImage','browse','download','organizeLibrary','chat'].includes(method))throw Error('请等 Moodle 登录操作结束后再读取课程');
+ if(accountBusy&&['taskDetails','summarizeTask','exportTask','courseImage','browse','download','downloadResources','organizeLibrary','chat'].includes(method))throw Error('请等 Moodle 登录操作结束后再读取课程');
  if(taskService.handles(method))return taskService.handle(method,args);
  if(taskService.busy&&['browse','download','searchLibrary','organizeLibrary','chat','testConnection'].includes(method))throw Error('正在处理任务资料，请完成或停止后重试');
  if(method==='chats')return [...state.savedChats.filter(c=>c.id!==state.chatId),snapshotChat()].map(({id,title,updatedAt})=>({id,title,updatedAt,current:id===state.chatId})).sort((a,b)=>b.updatedAt-a.updatedAt);
@@ -197,7 +208,7 @@ async function action(method,args={}){
  if(method==='setAppearance')return setAppearance(args);
  if(method==='status')return moodleStatus();
  if(method==='login'||method==='logout'){
-  if(accountBusy||chatBusy||taskService.busy)throw Error('请先完成正在运行的任务，再切换 Moodle 登录');
+  if(accountBusy||chatBusy||taskService.busy||libraryBusy)throw Error('请先完成正在运行的任务，再切换 Moodle 登录');
   accountBusy=true;
   const previous=savedMoodle();
   moodleSync.invalidate();background.stop();artwork.stop();stopWorker();
@@ -216,9 +227,13 @@ async function action(method,args={}){
   if(!isDemo&&!savedMoodle().connected)throw Error('请先连接 UCL Moodle');
   return {...await moodleSync.refresh({force:true}),status:moodleStatus()};
  }
- if(method==='browse')return rpc('browse',{course:String(args.course),rich:true});
+ if(method==='browse')return rpc('browse',{course:String(args.course),rich:true,refresh:args.refresh===true});
  if(method==='courseImage')return rpc('course_image',{url:String(args.url)},artwork);
- if(method==='organizeLibrary')return rpc('organize_downloads');
+ if(['organizeLibrary','classifyFile','download','downloadResources'].includes(method)&&libraryBusy)throw Error('资料库正在下载或整理，请等当前操作完成。');
+ if(method==='organizeLibrary'){
+  libraryBusy=true;
+  try{return await rpc('organize_downloads')}finally{libraryBusy=false}
+ }
  if(method==='classifyFile'){
   const source=fs.realpathSync(String(args.path));if(!inside(library,source)||!fs.statSync(source).isFile())throw Error('仅能归档资料库中的文件');
   const course=args.courseId?(state.cache.courses?.data||[]).find(c=>String(c.id)===String(args.courseId)):null;if(args.courseId&&!course)throw Error('课程不存在，请重新同步');
@@ -228,9 +243,15 @@ async function action(method,args={}){
   // Both resolved paths are inside the intended library before this Windows move.
   fs.renameSync(source,dest);
   const manifest=path.join(connectorHome,'download-records.json');let records={};try{records=JSON.parse(fs.readFileSync(manifest,'utf8'))}catch{}
-  const previous=records[path.relative(library,source)]||{};delete records[path.relative(library,source)];records[path.relative(library,dest)]={...previous,name:previous.name||path.basename(source),course:course?.name||'个人资料',section:course?'手动归档':'',activity:''};const temp=manifest+'.tmp';fs.writeFileSync(temp,JSON.stringify(records),{mode:0o600});fs.renameSync(temp,manifest);return true;
+  const previous=records[path.relative(library,source)]||{};delete records[path.relative(library,source)];records[path.relative(library,dest)]={...previous,name:previous.name||path.basename(source),course:course?.name||'个人资料',section:course?'手动归档':'',activity:'',sectionNumber:null,sourceFolder:''};const temp=manifest+'.tmp';fs.writeFileSync(temp,JSON.stringify(records),{mode:0o600});fs.renameSync(temp,manifest);return true;
  }
- if(method==='download'){const r=await rpc('download',{url:String(args.url),name:String(args.name),courseId:args.courseId,moduleId:args.moduleId});return r}
+ if(method==='download'||method==='downloadResources'){
+  libraryBusy=true;
+  try{
+   if(method==='download')return await rpc('download',{url:String(args.url),courseId:args.courseId,moduleId:args.moduleId},downloads);
+   return await rpc('download_resources',{courseId:args.courseId,ids:args.ids},downloads);
+  }finally{libraryBusy=false}
+ }
  if(method==='import'){const r=await dialog.showOpenDialog(win,{properties:['openFile','multiSelections'],filters:[{name:'学习资料',extensions:['pdf','txt','md','csv']}]});if(r.canceled)return [];for(const f of r.filePaths){const group=args.courseId?(state.cache.courses?.data||[]).find(c=>String(c.id)===String(args.courseId)):null;if(args.courseId&&!group)throw Error('课程不存在，请重新同步');const folder=group?path.join(library,'Moodle',(group.id+' · '+group.name).replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim().slice(0,64).replace(/[ .]+$/,''),'导入资料'):path.join(library,'Personal');if(!inside(library,folder))throw Error('资料目录无效');fs.mkdirSync(folder,{recursive:true});let name=path.basename(f),dest=path.join(folder,name);if(fs.existsSync(dest))dest=path.join(folder,Date.now()+'-'+name);fs.copyFileSync(f,dest,fs.constants.COPYFILE_EXCL)}return files()}
  if(method==='openFile'){const p=fs.realpathSync(String(args.path));if(!inside(library,p))throw Error('仅能打开资料库文件');shell.showItemInFolder(p);return true}
  if(method==='openLink'){await shell.openExternal(safeLink(String(args.url)));return true}
@@ -301,7 +322,7 @@ app.whenReady().then(()=>{
   version:app.getVersion(),
   updater:installed?require('electron-updater').autoUpdater:null,
   changed:status=>emit({type:'updates',status}),
-  canRestart:()=>!chatBusy&&!taskService.busy&&!accountBusy&&!moodleSync.isRunning()&&!foreground.isRunning(),
+  canRestart:()=>!chatBusy&&!taskService.busy&&!accountBusy&&!libraryBusy&&!moodleSync.isRunning()&&!foreground.isRunning(),
  });
  syncWindowTheme();
  if(process.platform==='win32'&&app.isPackaged){
@@ -350,4 +371,4 @@ app.whenReady().then(()=>{
  // Reminders apply only to explicit local tasks, while this app is running.
  setInterval(()=>{const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London'}).format(new Date());for(const t of state.todos){const marker=t.id+':'+today;if(!t.done&&t.due&&t.due<=today&&!state.notified.includes(marker)){if(Notification.isSupported())new Notification({title:'学习待办提醒',body:t.title}).show();state.notified.push(marker)}}state.notified=state.notified.slice(-500);save()},60000).unref();
 });
-app.on('window-all-closed',()=>app.quit());app.on('before-quit',()=>{controller?.abort();moodleSync.invalidate();background.stop();artwork.stop();stopWorker()});
+app.on('window-all-closed',()=>app.quit());app.on('before-quit',()=>{controller?.abort();moodleSync.invalidate();background.stop();artwork.stop();downloads.stop();stopWorker()});
